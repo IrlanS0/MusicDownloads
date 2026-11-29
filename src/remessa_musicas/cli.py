@@ -31,47 +31,41 @@ YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", 
 METADATA_TIMEOUT = 45
 DOWNLOAD_TIMEOUT = 300
 SEARCH_LIMIT = 15
+DEFAULT_DOWNLOADS = 5
+DEFAULT_CONVERSIONS = 2
 
 
 class DownloadTimeout(RuntimeError):
     """O yt-dlp excedeu o prazo da etapa em execução."""
 
 
-# Calcula um orçamento de tarefas a partir dos processadores disponíveis ao processo.
-def concurrency_budget():
-    try:
-        cores = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        cores = os.cpu_count() or 1
-    return max(1, cores)
+# Valida apenas se a quantidade de tarefas é um inteiro positivo.
+def positive_concurrency(value, label):
+    if type(value) is not int or value < 1:
+        raise ValueError(f"{label}: informe um inteiro maior ou igual a 1.")
+    return value
 
 
-# Valida configurações salvas e adapta valores antigos ao limite desta máquina.
-def bounded_concurrency(value, name):
-    value = integer(value, name, 1, sys.maxsize)
-    limit = concurrency_budget()
-    if value > limit:
-        log_message(f"Aviso: {name} reduzido de {value} para {limit}, conforme o processador disponível.", file=sys.stderr)
-    return min(value, limit)
+# Lê a escolha do usuário, usando o valor sugerido ao pressionar Enter.
+def ask_concurrency(label, value, default, yes):
+    if value is not None:
+        return positive_concurrency(value, label)
+    if not yes and sys.stdin.isatty():
+        while True:
+            entered = input(f"{label} [Enter = {default}]: ").strip()
+            try:
+                return positive_concurrency(int(entered) if entered else default, label)
+            except ValueError:
+                print(f"Aviso: {label.lower()} deve ser um inteiro maior ou igual a 1.", file=sys.stderr)
+    return default
 
 
 # Solicita a concorrência no terminal ou aplica flags e valores padrão sem interação.
 def choose_concurrency(manifest, args):
-    limit = concurrency_budget()
-    print(f"Limite desta máquina: {limit} tarefa(s) ativa(s) no total, conforme os processadores lógicos disponíveis.")
     for field, label in (("downloads", "Downloads simultâneos"), ("conversions", "Conversões simultâneas")):
-        value = getattr(args, field, None)
-        default = min(manifest["config"][field], limit)
-        if value is None and not args.yes and sys.stdin.isatty():
-            while True:
-                entered = input(f"{label} [1–{limit}; Enter = {default}]: ").strip()
-                try:
-                    value = integer(int(entered) if entered else default, label, 1, limit)
-                    break
-                except ValueError:
-                    print(f"Aviso: informe um inteiro entre 1 e {limit}.", file=sys.stderr)
-        value = default if value is None else integer(value, label, 1, limit)
-        manifest["config"][field] = value
+        manifest["config"][field] = ask_concurrency(
+            label, getattr(args, field, None), manifest["config"][field], args.yes
+        )
     print(f"Downloads simultâneos: {manifest['config']['downloads']} | Conversões simultâneas: {manifest['config']['conversions']}")
 
 
@@ -198,8 +192,8 @@ def validate_manifest(data: dict, *, allow_invalid_links=False) -> dict:
     if not isinstance(config, dict):
         raise ValueError("execucao deve ser um objeto")
     limits = {
-        "downloads": bounded_concurrency(config.get("downloads_simultaneos", concurrency_budget()), "downloads_simultaneos"),
-        "conversions": bounded_concurrency(config.get("conversoes_simultaneas", concurrency_budget()), "conversoes_simultaneas"),
+        "downloads": positive_concurrency(config.get("downloads_simultaneos", DEFAULT_DOWNLOADS), "downloads_simultaneos"),
+        "conversions": positive_concurrency(config.get("conversoes_simultaneas", DEFAULT_CONVERSIONS), "conversoes_simultaneas"),
         "attempts": integer(config.get("tentativas", 3), "tentativas", 1, 10),
         "delay": integer(config.get("intervalo_tentativas", 3), "intervalo_tentativas", 0, 60),
     }
@@ -438,7 +432,7 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
             timed_out = False
             if not song.get("manual_name"):
                 log_message(f"[{status_name}] consultando informações no YouTube")
-                async with download_limit, manifest.get("_work_limit", asyncio.Semaphore(concurrency_budget())):
+                async with download_limit:
                     song_stage(manifest, song, "download")
                     try:
                         command = ["yt-dlp", "--ignore-config", "--no-playlist", "--skip-download", "--write-info-json", "-o", str(temp / "metadata.%(ext)s")]
@@ -467,7 +461,7 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
             downloading = True
             try:
                 log_message(f"[{name}] download (tentativa {attempt})")
-                async with download_limit, manifest.get("_work_limit", asyncio.Semaphore(concurrency_budget())):
+                async with download_limit:
                     song_stage(manifest, song, "download")
                     await process(["yt-dlp", "--ignore-config", "--no-playlist", "--no-overwrites", "--concurrent-fragments", "1", "-f", "bestaudio/best", "-o", str(temp / "audio.%(ext)s"), song["url"]], log)
                 song_stage(manifest, song, "fila")
@@ -476,7 +470,7 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                     raise RuntimeError("download não produziu exatamente um arquivo de áudio")
                 source = candidates[0]
                 downloading = False
-                async with convert_limit, manifest.get("_work_limit", asyncio.Semaphore(concurrency_budget())):
+                async with convert_limit:
                     song_stage(manifest, song, "conversao")
                     log_message(f"[{name}] conversão")
                     fmt = manifest["format"]
@@ -631,7 +625,6 @@ async def execute(manifest, destination, resume, logs=None):
         indexed = {song["key"]: song for song in assign_indexes(with_previous_index + new_songs, queue, destination, logs, state)}
         songs = [indexed.get(song["key"], song) for song in songs]
     manifest = {**manifest, "songs": songs}
-    manifest["_work_limit"] = asyncio.Semaphore(concurrency_budget())
     if "_progress" in manifest:
         manifest["_progress"]["states"] = {song["key"]: "fila" for song in songs}
     ignored_entries = [retry_entry(song, manifest, destination, logs) for song in ignored]
@@ -715,7 +708,7 @@ def manifest_from_retry(item):
     if not isinstance(config, dict):
         raise ValueError("configuração de retomada inválida")
     manifest = validate_manifest({"formato": item["format"], "qualidade": item["quality"],
-        "execucao": {"downloads_simultaneos": config.get("downloads", concurrency_budget()), "conversoes_simultaneas": config.get("conversions", concurrency_budget()),
+        "execucao": {"downloads_simultaneos": config.get("downloads", DEFAULT_DOWNLOADS), "conversoes_simultaneas": config.get("conversions", DEFAULT_CONVERSIONS),
                      "tentativas": config.get("attempts", 3), "intervalo_tentativas": config.get("delay", 3)},
         "albuns": [{"nome": item["album"], "musicas": [{"nome": item["name"], "url": item["url"]}]}]},
         allow_invalid_links=True)
@@ -997,8 +990,8 @@ def build_parser():
     parser.add_argument("-de", "--destination", type=Path, metavar="PASTA",
                         default=None, help="substitui a pasta de músicas padrão")
     parser.add_argument("-y", "--yes", action="store_true", help="confirma a execução sem perguntar")
-    parser.add_argument("-dl", "--downloads", type=int, metavar="N", help="define downloads simultâneos dentro do limite da máquina")
-    parser.add_argument("-c", "--conversions", type=int, metavar="N", help="define conversões simultâneas dentro do limite da máquina")
+    parser.add_argument("-dl", "--downloads", type=int, metavar="N", help="define downloads simultâneos")
+    parser.add_argument("-c", "--conversions", type=int, metavar="N", help="define conversões simultâneas")
     return parser
 
 
@@ -1019,9 +1012,9 @@ def build_add_parser(command="add"):
     parser.add_argument("-y", "--yes", action="store_true", help="confirma a operação sem perguntar")
     downloads_help = {"rm": "ignorado na remoção, que é sequencial",
                       "find": "define buscas e downloads simultâneos",
-                      "add": "define downloads simultâneos dentro do limite da máquina"}
+                      "add": "define downloads simultâneos"}
     parser.add_argument("-dl", "--downloads", type=int, metavar="N", help=downloads_help[command])
-    parser.add_argument("-c", "--conversions", type=int, metavar="N", help="ignorado na remoção, que é sequencial" if command == "rm" else "define conversões simultâneas dentro do limite da máquina")
+    parser.add_argument("-c", "--conversions", type=int, metavar="N", help="ignorado na remoção, que é sequencial" if command == "rm" else "define conversões simultâneas")
     return parser
 
 
@@ -1130,8 +1123,11 @@ def find_songs(argv):
         logs = logs_for_file(output)
     if not shutil.which("yt-dlp"):
         raise ValueError("yt-dlp não encontrado. Consulte 'musics -dg'.")
-    budget = concurrency_budget()
-    search_limit = budget if args.downloads is None else integer(args.downloads, "Buscas simultâneas", 1, budget)
+    search_limit = ask_concurrency(
+        "Buscas e downloads simultâneos", args.downloads, DEFAULT_DOWNLOADS, args.yes or len(names) == 1
+    )
+    if len(names) > 1:
+        args.downloads = search_limit
     logs.mkdir(parents=True, exist_ok=True)
     print(f"Buscando {len(names)} faixa(s) no YouTube, até {min(search_limit, len(names))} por vez...", flush=True)
     rows = asyncio.run(search_songs(names, logs / "busca.log", search_limit))
