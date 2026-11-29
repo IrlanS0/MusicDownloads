@@ -163,11 +163,14 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(error.exception.code, 2)
                 tools.assert_not_called()
 
-    # Verifica arredondamento, entrada interativa inválida e limites informados por flags.
+    # Verifica o uso de todos os processadores e a validação dos limites manuais.
     def test_concurrency_choices(self):
-        for cores, expected in ((1, 1), (2, 1), (4, 3), (8, 6)):
+        for cores in (1, 2, 4, 8):
             with patch("remessa_musicas.cli.os.sched_getaffinity", return_value=set(range(cores)), create=True):
-                self.assertEqual(concurrency_budget(), expected)
+                self.assertEqual(concurrency_budget(), cores)
+                default = manifest_from_rows([("Álbum", "Faixa", "https://youtu.be/MoreViews01")])
+                self.assertEqual(default["config"]["downloads"], cores)
+                self.assertEqual(default["config"]["conversions"], cores)
         manifest = {"config": {"downloads": 5, "conversions": 2}}
         args = SimpleNamespace(downloads=None, conversions=None, yes=False)
         with patch("remessa_musicas.cli.concurrency_budget", return_value=3), patch("sys.stdin.isatty", return_value=True), patch("builtins.input", side_effect=["4", "2", "0", "1"]), patch("sys.stderr", new_callable=io.StringIO):

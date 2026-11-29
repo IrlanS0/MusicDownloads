@@ -192,7 +192,9 @@ Durante o processamento, o terminal exibe um spinner, uma barra de progresso em 
 
 No terminal interativo, antes de processar, o programa pergunta quantos downloads e conversões simultâneos você deseja. Enter mantém os valores sugeridos. Você também pode usar `-dl N`/`--downloads N` e `-c N`/`--conversions N`, inclusive no `music add` e na retomada. Com `-y` ou entrada redirecionada, usa as flags ou as configurações salvas sem perguntar. A barra exibe contagem ativa/limite escolhido para cada etapa.
 
-O teto de cada escolha é `max(1, floor(processadores disponíveis × 0,75))`, considerando a afinidade do processo quando disponível. Downloads e conversões compartilham esse mesmo orçamento de tarefas ativas: com 8 processadores lógicos, são até 6 tarefas no total. O FFmpeg usa uma thread de decodificação e uma de codificação por conversão e limita também as threads de filtros. Os padrões continuam 5 downloads e 2 conversões, reduzidos automaticamente quando ultrapassam o teto da máquina; valores salvos no YAML ou na fila também são adaptados com aviso. Flags e escolhas interativas acima do teto são rejeitadas. Essa política reduz a concorrência; ela não garante CPU abaixo de 75%, pois uso de CPU, I/O, codecs e outros processos variam.
+Por padrão, o limite é o número de processadores lógicos disponíveis ao programa. Com 8 processadores lógicos, cabem até 8 buscas no `find` ou até 8 tarefas simultâneas somando downloads e conversões. O FFmpeg continua com uma thread por etapa de decodificação, codificação e filtros. Valores menores no YAML, na fila de retomada ou no terminal continuam valendo. Configurações salvas acima do teto são reduzidas com aviso.
+
+O limite mede tarefas simultâneas. Uma lista grande pode disputar CPU durante a conversão, rede durante a busca e o download e disco durante a gravação. Se notar lentidão, use `-dl 3 -c 2`. No `find`, `-dl` limita também as buscas, antes de começar a baixar.
 
 ```bash
 music add -f lista.csv -dl 3 -c 2

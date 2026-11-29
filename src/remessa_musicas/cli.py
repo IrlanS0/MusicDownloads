@@ -43,7 +43,7 @@ def concurrency_budget():
         cores = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
         cores = os.cpu_count() or 1
-    return max(1, cores * 3 // 4)
+    return max(1, cores)
 
 
 # Valida configurações salvas e adapta valores antigos ao limite desta máquina.
@@ -58,7 +58,7 @@ def bounded_concurrency(value, name):
 # Solicita a concorrência no terminal ou aplica flags e valores padrão sem interação.
 def choose_concurrency(manifest, args):
     limit = concurrency_budget()
-    print(f"Limite desta máquina: {limit} tarefa(s) ativa(s) no total (75% dos processadores lógicos, mínimo 1).")
+    print(f"Limite desta máquina: {limit} tarefa(s) ativa(s) no total, conforme os processadores lógicos disponíveis.")
     for field, label in (("downloads", "Downloads simultâneos"), ("conversions", "Conversões simultâneas")):
         value = getattr(args, field, None)
         default = min(manifest["config"][field], limit)
@@ -198,8 +198,8 @@ def validate_manifest(data: dict, *, allow_invalid_links=False) -> dict:
     if not isinstance(config, dict):
         raise ValueError("execucao deve ser um objeto")
     limits = {
-        "downloads": bounded_concurrency(config.get("downloads_simultaneos", min(5, concurrency_budget())), "downloads_simultaneos"),
-        "conversions": bounded_concurrency(config.get("conversoes_simultaneas", min(2, concurrency_budget())), "conversoes_simultaneas"),
+        "downloads": bounded_concurrency(config.get("downloads_simultaneos", concurrency_budget()), "downloads_simultaneos"),
+        "conversions": bounded_concurrency(config.get("conversoes_simultaneas", concurrency_budget()), "conversoes_simultaneas"),
         "attempts": integer(config.get("tentativas", 3), "tentativas", 1, 10),
         "delay": integer(config.get("intervalo_tentativas", 3), "intervalo_tentativas", 0, 60),
     }
@@ -715,7 +715,7 @@ def manifest_from_retry(item):
     if not isinstance(config, dict):
         raise ValueError("configuração de retomada inválida")
     manifest = validate_manifest({"formato": item["format"], "qualidade": item["quality"],
-        "execucao": {"downloads_simultaneos": config.get("downloads", 5), "conversoes_simultaneas": config.get("conversions", 2),
+        "execucao": {"downloads_simultaneos": config.get("downloads", concurrency_budget()), "conversoes_simultaneas": config.get("conversions", concurrency_budget()),
                      "tentativas": config.get("attempts", 3), "intervalo_tentativas": config.get("delay", 3)},
         "albuns": [{"nome": item["album"], "musicas": [{"nome": item["name"], "url": item["url"]}]}]},
         allow_invalid_links=True)
@@ -1017,7 +1017,10 @@ def build_add_parser(command="add"):
     parser.add_argument("-de", "--destination", type=Path, metavar="PASTA",
                         help="substitui a pasta de músicas padrão")
     parser.add_argument("-y", "--yes", action="store_true", help="confirma a operação sem perguntar")
-    parser.add_argument("-dl", "--downloads", type=int, metavar="N", help="ignorado na remoção, que é sequencial" if command == "rm" else "define downloads simultâneos dentro do limite da máquina")
+    downloads_help = {"rm": "ignorado na remoção, que é sequencial",
+                      "find": "define buscas e downloads simultâneos",
+                      "add": "define downloads simultâneos dentro do limite da máquina"}
+    parser.add_argument("-dl", "--downloads", type=int, metavar="N", help=downloads_help[command])
     parser.add_argument("-c", "--conversions", type=int, metavar="N", help="ignorado na remoção, que é sequencial" if command == "rm" else "define conversões simultâneas dentro do limite da máquina")
     return parser
 
@@ -1060,8 +1063,8 @@ def read_input_file(path):
 
 
 # Consulta títulos em paralelo, preservando a ordem da lista no resultado.
-async def search_songs(names, log):
-    limit = asyncio.Semaphore(min(3, concurrency_budget()))
+async def search_songs(names, log, concurrency):
+    limit = asyncio.Semaphore(concurrency)
 
     async def search_one(name):
         row = {"nome": name, "url": "", "titulo_encontrado": "", "visualizacoes": "",
@@ -1127,9 +1130,11 @@ def find_songs(argv):
         logs = logs_for_file(output)
     if not shutil.which("yt-dlp"):
         raise ValueError("yt-dlp não encontrado. Consulte 'musics -dg'.")
+    budget = concurrency_budget()
+    search_limit = budget if args.downloads is None else integer(args.downloads, "Buscas simultâneas", 1, budget)
     logs.mkdir(parents=True, exist_ok=True)
-    print(f"Buscando {len(names)} faixa(s) no YouTube...", flush=True)
-    rows = asyncio.run(search_songs(names, logs / "busca.log"))
+    print(f"Buscando {len(names)} faixa(s) no YouTube, até {min(search_limit, len(names))} por vez...", flush=True)
+    rows = asyncio.run(search_songs(names, logs / "busca.log", search_limit))
     if output is not None:
         write_search_results(output, album, rows)
         print(f"Resultado da busca: {output}")
