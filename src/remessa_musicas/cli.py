@@ -21,6 +21,8 @@ from urllib.parse import parse_qs, urlparse
 
 import yaml
 
+from .metadata import indexed_name, track_names
+
 
 FORMATS = {"mp3", "m4a", "opus", "original"}
 
@@ -84,7 +86,7 @@ def unique_song_links(songs):
     for song in songs:
         key = (song.get("destination", ""), song["album"].casefold(), video_identity(song["url"]))
         if key in seen:
-            log_message(f"Aviso: álbum {song['album']}: link repetido em '{song['name']}'; ignorado (primeira ocorrência mantida).", file=sys.stderr)
+            log_message(f"Aviso: álbum {song['album']}: link repetido em '{song['name'] or song['url']}'; ignorado (primeira ocorrência mantida).", file=sys.stderr)
             ignored.append(song)
         else:
             seen.add(key)
@@ -192,8 +194,9 @@ def validate_manifest(data: dict) -> dict:
         for idx, row in enumerate(rows, 1):
             if not isinstance(row, dict):
                 raise ValueError(f"álbum {album}, item {idx}: esperado nome e url")
-            name = safe_name(row.get("nome"))
-            if name.casefold() in seen_names:
+            raw_name = row.get("nome")
+            name = "" if raw_name is None or isinstance(raw_name, str) and not raw_name.strip() else safe_name(raw_name)
+            if name and name.casefold() in seen_names:
                 log_message(f"Aviso: álbum {album}, item {idx}: música repetida '{name}'; ignorada (primeira ocorrência mantida).", file=sys.stderr)
                 continue
             url = row.get("url")
@@ -202,7 +205,8 @@ def validate_manifest(data: dict) -> dict:
             parsed = urlparse(url)
             if parsed.scheme != "https" or parsed.hostname not in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "music.youtube.com"} or parsed.username or parsed.password:
                 raise ValueError(f"álbum {album}, item {idx}: somente URLs HTTPS do YouTube são aceitas")
-            seen_names.add(name.casefold())
+            if name:
+                seen_names.add(name.casefold())
             key = hashlib.sha256((album + "\0" + name + "\0" + url).encode()).hexdigest()[:16]
             songs.append({"album": album, "name": name, "url": url, "key": key})
     songs, _ = unique_song_links(songs)
@@ -225,21 +229,25 @@ def read_song_list(path: Path):
     with path.open("r", encoding="utf-8-sig", newline="") as source:
         if path.suffix.casefold() == ".csv":
             reader = csv.DictReader(source)
-            if reader.fieldnames is None or [field.strip().casefold() for field in reader.fieldnames] != ["album", "nome", "url"]:
-                raise ValueError("CSV: o cabeçalho deve ser album,nome,url, nessa ordem")
+            fields = {field.strip().casefold(): field for field in reader.fieldnames or []}
+            if not {"album", "url"} <= fields.keys():
+                raise ValueError("CSV: o cabeçalho deve conter album e url; nome é opcional")
             for line, row in enumerate(reader, 2):
-                if None in row or any(value is None for value in row.values()):
-                    raise ValueError(f"CSV, linha {line}: esperado album,nome,url")
-                rows.append(tuple(row[field].strip() for field in reader.fieldnames))
+                if None in row or row[fields["album"]] is None or row[fields["url"]] is None:
+                    raise ValueError(f"CSV, linha {line}: esperado álbum e URL")
+                rows.append((row[fields["album"]], row.get(fields.get("nome")) or "", row[fields["url"]]))
         elif path.suffix.casefold() == ".txt":
             for line, content in enumerate(source, 1):
                 content = content.strip()
                 if not content or content.startswith("#"):
                     continue
                 fields = [field.strip() for field in content.split("|")]
-                if len(fields) != 3:
-                    raise ValueError(f"TXT, linha {line}: esperado álbum | nome | URL")
-                rows.append(tuple(fields))
+                if len(fields) == 2:
+                    rows.append((fields[0], "", fields[1]))
+                elif len(fields) == 3:
+                    rows.append(tuple(fields))
+                else:
+                    raise ValueError(f"TXT, linha {line}: esperado álbum | URL ou álbum | nome | URL")
         else:
             raise ValueError("a lista de músicas deve ter extensão .csv ou .txt")
     if not rows:
@@ -368,11 +376,40 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
     log_dir.mkdir(parents=True, exist_ok=True)
     log = log_dir / "execucao.log"
     started = time.monotonic()
+    name = song["name"]
+    status_name = name or song["url"]
+    tags = []
     with tempfile.TemporaryDirectory(prefix=f"musics-{key}-") as temporary:
         temp = Path(temporary)
+        if "index" in song:
+            info = {}
+            if not song.get("manual_name"):
+                log_message(f"[{status_name}] consultando informações no YouTube")
+                async with download_limit, manifest.get("_work_limit", asyncio.Semaphore(concurrency_budget())):
+                    song_stage(manifest, song, "download")
+                    try:
+                        command = ["yt-dlp", "--ignore-config", "--no-playlist", "--skip-download", "--write-info-json", "-o", str(temp / "metadata.%(ext)s")]
+                        if manifest["format"] == "mp3":
+                            command.append("--write-thumbnail")
+                        await process([*command, song["url"]], log)
+                    except (OSError, RuntimeError) as exc:
+                        log_message(f"[{status_name}] consulta incompleta: {exc}", file=sys.stderr)
+                    try:
+                        info = json.loads((temp / "metadata.info.json").read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        pass
+                song_stage(manifest, song, "fila")
+            title, artist = track_names(info if isinstance(info, dict) else {}, song.get("manual_name") or name)
+            if not title:
+                error = "título não encontrado; faixa guardada para retomada"
+                log_message(f"[{status_name}] {error}", file=sys.stderr)
+                return {"status": "falhou", "error": error, "missing_name": True}
+            name = indexed_name(song["index"], title, artist)
+            tags = ["-metadata", f"title={title}", "-metadata", f"artist={artist}",
+                    "-metadata", f"album={song['album']}", "-metadata", f"track={song['index']}"]
         for attempt in range(1, manifest["config"]["attempts"] + 1):
             try:
-                log_message(f"[{song['name']}] download (tentativa {attempt})")
+                log_message(f"[{name}] download (tentativa {attempt})")
                 async with download_limit, manifest.get("_work_limit", asyncio.Semaphore(concurrency_budget())):
                     song_stage(manifest, song, "download")
                     await process(["yt-dlp", "--ignore-config", "--no-playlist", "--no-overwrites", "--concurrent-fragments", "1", "-f", "bestaudio/best", "-o", str(temp / "audio.%(ext)s"), song["url"]], log)
@@ -383,10 +420,10 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                 source = candidates[0]
                 async with convert_limit, manifest.get("_work_limit", asyncio.Semaphore(concurrency_budget())):
                     song_stage(manifest, song, "conversao")
-                    log_message(f"[{song['name']}] conversão")
+                    log_message(f"[{name}] conversão")
                     fmt = manifest["format"]
                     extension = source.suffix if fmt == "original" else "." + fmt
-                    target = album_destination / (song["name"] + extension)
+                    target = album_destination / (name + extension)
                     if target.exists():
                         raise RuntimeError(f"destino já existe: {target}; não foi sobrescrito")
                     staging = temp / ("convertido" + extension)
@@ -394,9 +431,12 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                         os.replace(source, staging)
                     else:
                         codec = {"mp3": "libmp3lame", "m4a": "aac", "opus": "libopus"}[fmt]
-                        await process(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-threads", "1", "-filter_threads", "1", "-i", str(source), "-vn", "-map", "0:a:0", "-c:a", codec, "-threads", "1", "-b:a", f"{manifest['quality']}k", str(staging)], log)
+                        id3 = ["-id3v2_version", "3"] if tags and fmt == "mp3" else []
+                        await process(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-threads", "1", "-filter_threads", "1", "-i", str(source), "-vn", "-map", "0:a:0", "-c:a", codec, "-threads", "1", "-b:a", f"{manifest['quality']}k", *tags, *id3, str(staging)], log)
                         if not staging.is_file() or not staging.stat().st_size:
                             raise RuntimeError("conversão não produziu arquivo válido")
+                        if tags and fmt == "mp3":
+                            staging = await attach_cover(staging, temp, log)
                     # Copia primeiro para o mesmo volume do destino; o rename final é atômico.
                     with tempfile.TemporaryDirectory(prefix=".musics-", dir=album_destination) as publish_dir:
                         local_staging = Path(publish_dir) / target.name
@@ -404,18 +444,87 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                         if target.exists() or target.is_symlink():
                             raise RuntimeError(f"destino já existe: {target}; não foi sobrescrito")
                         os.replace(local_staging, target)
-                log_message(f"[{song['name']}] concluído: {target}")
+                log_message(f"[{name}] concluído: {target}")
                 return {"status": "concluido", "album": song["album"], "file": target.name, "seconds": round(time.monotonic() - started, 1)}
             except asyncio.CancelledError:
                 raise
             except (OSError, RuntimeError) as exc:
                 song_stage(manifest, song, "fila")
                 error = str(exc)
-                log_message(f"[{song['name']}] falha: {error}", file=sys.stderr)
-                if attempt < manifest["config"]["attempts"] and not (album_destination / (song["name"] + ("." + manifest["format"] if manifest["format"] != "original" else ""))).exists():
+                log_message(f"[{name}] falha: {error}", file=sys.stderr)
+                if attempt < manifest["config"]["attempts"] and not (album_destination / (name + ("." + manifest["format"] if manifest["format"] != "original" else ""))).exists():
                     await asyncio.sleep(manifest["config"]["delay"] * attempt)
                     continue
                 return {"status": "falhou", "error": error, "attempts": attempt}
+
+
+# Incorpora a miniatura como capa do MP3, mantendo o áudio se a imagem falhar.
+async def attach_cover(audio, temp, log):
+    picture = next((path for path in sorted(temp.glob("metadata.*"))
+                    if path.suffix.casefold() in {".jpg", ".jpeg", ".png", ".webp", ".avif"}), None)
+    if picture is None:
+        return audio
+    covered = temp / "com-capa.mp3"
+    try:
+        await process(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                       "-i", str(audio), "-threads", "1", "-i", str(picture),
+                       "-map", "0:a:0", "-map", "1:v:0", "-c:a", "copy", "-c:v", "mjpeg",
+                       "-frames:v", "1", "-threads:v", "1", "-disposition:v", "attached_pic",
+                       "-metadata:s:v", "comment=Cover (front)", "-id3v2_version", "3", str(covered)], log)
+        if covered.is_file() and covered.stat().st_size:
+            return covered
+    except (OSError, RuntimeError) as exc:
+        log_message(f"Aviso: não foi possível incorporar a capa: {exc}", file=sys.stderr)
+    return audio
+
+
+# Reserva índices em ordem de entrada e preserva reservas das faixas pendentes.
+def assign_indexes(songs, queue, destination, logs):
+    base = str(destination.resolve())
+    log_base = str(logs.resolve())
+    reserved = {}
+    pending = {}
+    for item in queue["items"]:
+        if item["destination"] != base or not item.get("index"):
+            continue
+        album = item["album"]
+        reserved[album] = max(reserved.get(album, 0), item["index"])
+        if item["logs"] == log_base:
+            pending[(album, item["name"], item["url"])] = item
+    indexed = []
+    scanned = set()
+    for original in songs:
+        song = dict(original)
+        album = song["album"]
+        item = pending.get((album, song["name"], song["url"]), {})
+        for field in ("index", "manual_name"):
+            if field in item:
+                song.setdefault(field, item[field])
+        if album not in scanned:
+            folder = destination / album
+            if folder.is_dir():
+                for path in folder.iterdir():
+                    match = re.match(r"^([0-9]{1,19}) - ", path.name)
+                    if match and path.is_file():
+                        reserved[album] = max(reserved.get(album, 0), int(match[1]))
+            scanned.add(album)
+        if "index" not in song:
+            song["index"] = reserved.get(album, 0) + 1
+        reserved[album] = max(reserved.get(album, 0), song["index"])
+        indexed.append(song)
+    return indexed
+
+
+# Confere se o arquivo registrado existe e pertence à faixa do relatório.
+def completed_song(song, previous, destination):
+    if not isinstance(previous, dict) or previous.get("status") != "concluido" or previous.get("album") != song["album"]:
+        return False
+    file = previous.get("file")
+    if not isinstance(file, str) or Path(file).name != file or "/" in file or "\\" in file:
+        return False
+    index = previous.get("index")
+    expected = file.startswith(f"{index} - ") if index else file == song["name"] + Path(file).suffix
+    return expected and (destination / song["album"] / file).is_file()
 
 
 # Coordena as tarefas concorrentes, a retomada e a persistência dos resultados.
@@ -434,6 +543,11 @@ async def execute(manifest, destination, resume, logs=None):
     retry_path = manifest.get("_retry_file", Path.cwd() / "downloads" / "retomada.json")
     queue = read_retry_queue(retry_path)
     songs, ignored = unique_song_links(manifest["songs"])
+    if manifest.get("_auto_names"):
+        # Faixas já concluídas não consomem um novo índice.
+        active = [song for song in songs if not (resume and completed_song(song, state.get(song["key"]), destination))]
+        indexed = {song["key"]: song for song in assign_indexes(active, queue, destination, logs)}
+        songs = [indexed.get(song["key"], song) for song in songs]
     manifest = {**manifest, "songs": songs}
     manifest["_work_limit"] = asyncio.Semaphore(concurrency_budget())
     if "_progress" in manifest:
@@ -451,8 +565,8 @@ async def execute(manifest, destination, resume, logs=None):
     tasks = []
     for song in manifest["songs"]:
         previous = state.get(song["key"])
-        if resume and isinstance(previous, dict) and previous.get("status") == "concluido" and previous.get("album") == song["album"] and isinstance(previous.get("file"), str) and previous["file"] == song["name"] + Path(previous["file"]).suffix and (destination / song["album"] / previous["file"]).is_file():
-            log_message(f"[{song['name']}] já concluído")
+        if resume and completed_song(song, previous, destination):
+            log_message(f"[{song['name'] or previous['file']}] já concluído")
             song_stage(manifest, song, "concluido")
             queue["items"].remove(retry_entry(song, manifest, destination, logs))
             write_state(retry_path, queue)
@@ -461,6 +575,8 @@ async def execute(manifest, destination, resume, logs=None):
     try:
         for future in asyncio.as_completed(tasks):
             song, result = await future
+            if "index" in song:
+                result["index"] = song["index"]
             state[song["key"]] = result
             song_stage(manifest, song, result["status"])
             write_state(state_path, state)
@@ -486,7 +602,8 @@ async def execute(manifest, destination, resume, logs=None):
 def retry_entry(song, manifest, destination, logs):
     return {"album": song["album"], "name": song["name"], "url": song["url"],
             "format": manifest.get("format", "mp3"), "quality": manifest.get("quality", 192),
-            "config": manifest["config"], "destination": str(destination.resolve()), "logs": str(logs.resolve())}
+            "config": manifest["config"], "destination": str(destination.resolve()), "logs": str(logs.resolve()),
+            **{field: song[field] for field in ("index", "manual_name") if field in song}}
 
 
 # Lê a fila persistente sem descartar itens de outras remessas.
@@ -499,6 +616,8 @@ def read_retry_queue(path):
     for item in data["items"]:
         if not isinstance(item, dict) or not all(key in item for key in ("album", "name", "url", "format", "quality", "config", "destination", "logs")):
             raise ValueError("item inválido no arquivo de retomada")
+        if "index" in item:
+            integer(item["index"], "índice", 1, sys.maxsize)
     return data
 
 
@@ -507,10 +626,14 @@ def manifest_from_retry(item):
     config = item["config"]
     if not isinstance(config, dict):
         raise ValueError("configuração de retomada inválida")
-    return validate_manifest({"formato": item["format"], "qualidade": item["quality"],
+    manifest = validate_manifest({"formato": item["format"], "qualidade": item["quality"],
         "execucao": {"downloads_simultaneos": config.get("downloads", 5), "conversoes_simultaneas": config.get("conversions", 2),
                      "tentativas": config.get("attempts", 3), "intervalo_tentativas": config.get("delay", 3)},
         "albuns": [{"nome": item["album"], "musicas": [{"nome": item["name"], "url": item["url"]}]}]})
+    for field in ("index", "manual_name"):
+        if field in item:
+            manifest["songs"][0][field] = item[field]
+    return manifest
 
 
 # Retoma a primeira faixa pendente ou todos os itens de uma fila, preservando as demais.
@@ -551,6 +674,7 @@ def resume_queue(args):
             groups[key][0]["songs"].extend(manifest["songs"])
         else:
             manifest["_retry_file"] = path
+            manifest["_ask_missing_name"] = not args.yes
             groups[key] = (manifest, destination, logs)
     if args.destination:
         # A alteração de destino também atualiza os itens originais da fila.
@@ -568,7 +692,7 @@ def edit_retry_links(items):
     if input("Deseja alterar algum link antes de retomar? [s/N] ").strip().casefold() not in {"s", "sim"}:
         return
     for item in items:
-        print(f"[{item['album']} / {item['name']}] URL atual: {item['url']}")
+        print(f"[{item['album']} / {item['name'] or 'título pendente'}] URL atual: {item['url']}")
         while True:
             url = input("Nova URL (Enter mantém a atual): ").strip()
             if not url:
@@ -580,6 +704,7 @@ def edit_retry_links(items):
                 print(f"Aviso: {exc}", file=sys.stderr)
                 continue
             item["url"] = url
+            item.pop("manual_name", None)
             break
 
 
@@ -624,7 +749,44 @@ async def execute_with_loading(manifest, destination, resume, logs):
                 "started": time.monotonic(), "unicode": unicode_output,
                 "downloads": manifest["config"]["downloads"], "conversions": manifest["config"]["conversions"]}
     async with loading_indicator(progress):
-        return await execute({**manifest, "_progress": progress}, destination, resume, logs)
+        success = await execute({**manifest, "_progress": progress}, destination, resume, logs)
+    if success or not manifest.get("_ask_missing_name"):
+        return success
+    followup, other_failures = collect_manual_titles(manifest, destination, logs)
+    if not followup:
+        return False
+    retry_manifest = {**manifest, "songs": followup, "_ask_missing_name": False}
+    return await execute_with_loading(retry_manifest, destination, True, logs) and not other_failures
+
+
+# Solicita os títulos após a consulta da retomada, com o cursor já restaurado.
+def collect_manual_titles(manifest, destination, logs):
+    path = manifest.get("_retry_file", Path.cwd() / "downloads" / "retomada.json")
+    queue = read_retry_queue(path)
+    pending = {(item["album"], item["name"], item["url"]): item for item in queue["items"]
+               if item["destination"] == str(destination.resolve()) and item["logs"] == str(logs.resolve())}
+    state = json.loads((logs / "resultado.json").read_text(encoding="utf-8"))
+    followup = []
+    other_failures = False
+    for song in manifest["songs"]:
+        result = state.get(song["key"], {})
+        if result.get("status") != "falhou":
+            continue
+        item = pending.get((song["album"], song["name"], song["url"]))
+        if not result.get("missing_name") or item is None:
+            other_failures = True
+            continue
+        try:
+            title = input(f"[{song['album']}] Sem título para {song['url']}. Nome da música (Enter para adiar): ").strip()
+        except EOFError:
+            title = ""
+        if not track_names({}, title)[0]:
+            other_failures = True
+            continue
+        item["manual_name"] = title
+        write_state(path, queue)
+        followup.append({**song, "index": item["index"], "manual_name": title})
+    return followup, other_failures
 
 
 class PortugueseParser(argparse.ArgumentParser):
@@ -721,14 +883,14 @@ def add_songs(argv):
     args = build_add_parser().parse_args(argv)
     if args.file is None:
         album = input("Nome do álbum: ").strip()
-        name = input("Nome da música: ").strip()
         url = input("URL da música: ").strip()
-        manifest = manifest_from_rows([(album, name, url)])
+        manifest = manifest_from_rows([(album, "", url)])
         logs = Path.cwd() / "downloads" / f"add-{manifest['songs'][0]['key']}"
     else:
         path = Path(args.file or input("Caminho do arquivo CSV, TXT ou YAML: ").strip()).expanduser()
         manifest = read_song_list(path) if path.suffix.casefold() in {".txt", ".csv"} else read_manifest(path)
         logs = logs_for_file(path)
+    manifest["_auto_names"] = True
     destination = args.destination.expanduser() if args.destination else music_directory()
     print(f"Remessa: {len(manifest['albums'])} álbum(ns), {len(manifest['songs'])} música(s) | destino: {destination}")
     if not check_tools():
@@ -860,6 +1022,9 @@ def main(argv=None):
             return 0
         if args.resume and not args.yes:
             edit_manifest_links(manifest, destination, logs)
+        if args.resume:
+            manifest["_auto_names"] = True
+            manifest["_ask_missing_name"] = not args.yes
         choose_concurrency(manifest, args)
         return 0 if asyncio.run(execute_with_loading(manifest, destination, bool(args.resume), logs)) else 1
     except (OSError, ValueError, yaml.YAMLError, json.JSONDecodeError, EOFError) as exc:

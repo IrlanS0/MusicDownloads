@@ -13,6 +13,49 @@ from remessa_musicas.cli import build_parser, build_add_parser, execute, loading
 
 
 class CommandTests(unittest.TestCase):
+    # Verifica add por arquivo, retorno da faixa sem título e nome manual na retomada.
+    def test_metadata_lookup_and_manual_resume(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "lista.csv"
+            source.write_text("album,url\nMinha pasta,https://youtu.be/missing\nMinha pasta,https://youtu.be/known\n", encoding="utf-8")
+            destination = root / "musicas"
+            lookups = []
+            cover_commands = []
+
+            async def fake_process(command, log):
+                if "--write-info-json" in command:
+                    lookups.append(command[-1])
+                    if command[-1].endswith("/missing"):
+                        raise RuntimeError("metadados indisponíveis")
+                    folder = Path(command[command.index("-o") + 1]).parent
+                    (folder / "metadata.info.json").write_text(json.dumps({
+                        "title": "Banda - Canção (feat. Convidada) (Ao vivo) [Official Video]",
+                        "track": "Canção", "artist": "Banda",
+                    }))
+                    (folder / "metadata.webp").write_bytes(b"cover")
+                elif command[0] == "yt-dlp":
+                    selected = command[command.index("-o") + 1].replace("%(ext)s", "m4a")
+                    Path(selected).write_bytes(b"audio")
+                else:
+                    if "attached_pic" in command:
+                        cover_commands.append(command)
+                    Path(command[-1]).write_bytes(b"mp3")
+
+            with patch("pathlib.Path.cwd", return_value=root), patch("remessa_musicas.cli.check_tools", return_value=True), patch("remessa_musicas.cli.process", fake_process), patch("sys.stdin.isatty", return_value=False):
+                self.assertEqual(main(["add", "-f", str(source), "-de", str(destination), "-y"]), 1)
+                saved = root / "downloads" / "retomada.json"
+                [pending] = json.loads(saved.read_text())["items"]
+                self.assertEqual((pending["name"], pending["index"]), ("", 1))
+                self.assertTrue((destination / "Minha pasta" / "2 - Canção (Ao vivo) - Banda feat. Convidada.mp3").exists())
+                self.assertEqual(len(cover_commands), 1)
+                with patch("builtins.input", side_effect=["s", "n", "Meu título"]):
+                    self.assertEqual(main(["-r", "-f"]), 0)
+                self.assertEqual(json.loads(saved.read_text())["items"], [])
+                self.assertTrue((destination / "Minha pasta" / "1 - Meu título - Artista desconhecido.mp3").exists())
+                self.assertEqual(lookups.count("https://youtu.be/missing"), 2)
+                self.assertEqual(main(["add", "-f", str(source), "-de", str(destination), "-y"]), 0)
+
     # Exclui somente os áudios pedidos e respeita o cancelamento interativo.
     def test_remove_single_and_cancel(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -134,7 +177,7 @@ class CommandTests(unittest.TestCase):
     # Confere o cadastro interativo e o download imediato sem invocar ferramentas externas.
     def test_add_single(self):
         with tempfile.TemporaryDirectory() as temp:
-            values = iter(["Meu álbum", "Minha faixa", "https://youtu.be/example"])
+            values = iter(["Meu álbum", "https://youtu.be/example"])
             async def fake_execute(*args):
                 return True
 
@@ -142,6 +185,7 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(main(["add", "-de", temp]), 0)
             manifest, destination, resume, logs = run.call_args.args
             self.assertEqual(manifest["songs"][0]["album"], "Meu álbum")
+            self.assertEqual(manifest["songs"][0]["name"], "")
             self.assertEqual(destination, Path(temp))
             self.assertTrue(resume)
             self.assertIn("downloads/add-", str(logs))
@@ -209,7 +253,7 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(len(manifest["songs"]), 1)
             self.assertEqual(manifest["songs"][0]["url"], "https://youtu.be/one")
             self.assertIn("música repetida", warnings.getvalue())
-            path.write_text("Álbum | linha incompleta\n", encoding="utf-8")
+            path.write_text("linha incompleta\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "linha 1"):
                 read_song_list(path)
 
