@@ -539,8 +539,8 @@ async def attach_cover(audio, temp, log):
     return audio
 
 
-# Reserva índices em ordem de entrada e preserva reservas das faixas pendentes.
-def assign_indexes(songs, queue, destination, logs):
+# Usa o primeiro índice livre de cada álbum e preserva as reservas das pendências.
+def assign_indexes(songs, queue, destination, logs, state):
     base = str(destination.resolve())
     log_base = str(logs.resolve())
     reserved = {}
@@ -549,11 +549,12 @@ def assign_indexes(songs, queue, destination, logs):
         if item["destination"] != base or not item.get("index"):
             continue
         album = item["album"]
-        reserved[album] = max(reserved.get(album, 0), item["index"])
+        reserved.setdefault(album, set()).add(item["index"])
         if item["logs"] == log_base:
             pending[(album, item["name"], item.get("original_url", item["url"]))] = item
     indexed = []
     scanned = set()
+    next_index = {}
     for original in songs:
         song = dict(original)
         album = song["album"]
@@ -565,15 +566,26 @@ def assign_indexes(songs, queue, destination, logs):
             song["url"] = item["url"]
         if album not in scanned:
             folder = destination / album
+            used = reserved.setdefault(album, set())
             if folder.is_dir():
                 for path in folder.iterdir():
                     match = re.match(r"^([0-9]{1,19}) - ", path.name)
                     if match and path.is_file():
-                        reserved[album] = max(reserved.get(album, 0), int(match[1]))
+                        used.add(int(match[1]))
             scanned.add(album)
         if "index" not in song:
-            song["index"] = reserved.get(album, 0) + 1
-        reserved[album] = max(reserved.get(album, 0), song["index"])
+            used = reserved[album]
+            previous = state.get(song["key"])
+            saved_index = previous.get("index") if isinstance(previous, dict) else None
+            if type(saved_index) is int and saved_index > 0 and saved_index not in used:
+                song["index"] = saved_index
+            else:
+                number = next_index.get(album, 1)
+                while number in used:
+                    number += 1
+                song["index"] = number
+                next_index[album] = number + 1
+        reserved[album].add(song["index"])
         indexed.append(song)
     return indexed
 
@@ -609,7 +621,11 @@ async def execute(manifest, destination, resume, logs=None):
     if manifest.get("_auto_names"):
         # Faixas já concluídas não consomem um novo índice.
         active = [song for song in songs if not (resume and completed_song(song, state.get(song["key"]), destination))]
-        indexed = {song["key"]: song for song in assign_indexes(active, queue, destination, logs)}
+        # Se um arquivo desapareceu, proteja seu índice antes de numerar novas faixas.
+        with_previous_index = [song for song in active if isinstance(state.get(song["key"]), dict)
+                               and state[song["key"]].get("index")]
+        new_songs = [song for song in active if song not in with_previous_index]
+        indexed = {song["key"]: song for song in assign_indexes(with_previous_index + new_songs, queue, destination, logs, state)}
         songs = [indexed.get(song["key"], song) for song in songs]
     manifest = {**manifest, "songs": songs}
     manifest["_work_limit"] = asyncio.Semaphore(concurrency_budget())

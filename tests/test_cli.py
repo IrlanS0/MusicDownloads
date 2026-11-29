@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from remessa_musicas.cli import DownloadTimeout, attach_cover, build_parser, build_add_parser, execute, loading_indicator, loading_line, main, music_directory, process, prune_sessions, read_manifest, read_song_list, run_song, manifest_from_rows, concurrency_budget, choose_concurrency
+from remessa_musicas.cli import DownloadTimeout, assign_indexes, attach_cover, build_parser, build_add_parser, execute, loading_indicator, loading_line, main, music_directory, process, prune_sessions, read_manifest, read_song_list, retry_entry, run_song, manifest_from_rows, concurrency_budget, choose_concurrency
 
 
 class CommandTests(unittest.TestCase):
@@ -328,6 +328,31 @@ class ManifestTests(unittest.TestCase):
 
 
 class ExecutionTests(unittest.IsolatedAsyncioTestCase):
+    # Simula 59 posições, corrige pendências em outra ordem e reaproveita uma posição liberada.
+    def test_indexes_fill_gaps_and_keep_pending_slots(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            logs = root / "logs"
+            album = root / "Álbum"
+            album.mkdir()
+            manifest = manifest_from_rows([("Álbum", f"Faixa {i}", f"https://youtu.be/Video{i:06d}") for i in range(1, 60)])
+            songs = assign_indexes(manifest["songs"], {"items": []}, root, logs, {})
+            self.assertEqual([song["index"] for song in songs], list(range(1, 60)))
+            items = []
+            for song in songs:
+                index = song["index"]
+                if index in {2, 17}:
+                    original = retry_entry(song, manifest, root, logs)
+                    items.append({**original, "original_url": original["url"], "url": f"https://youtu.be/Fixed{index:06d}"})
+                elif index != 11:
+                    (album / f"{index} - Faixa.mp3").touch()
+            queue = {"items": items}
+            restored = assign_indexes([manifest["songs"][16], manifest["songs"][1]], queue, root, logs, {})
+            self.assertEqual([song["index"] for song in restored], [17, 2])
+            self.assertTrue(all("Fixed" in song["url"] for song in restored))
+            new_song = manifest_from_rows([("Álbum", "Avulsa", "https://youtu.be/Extra000001")])["songs"]
+            self.assertEqual(assign_indexes(new_song, queue, root, root / "avulsa", {})[0]["index"], 11)
+
     # Confirma que um processo travado é encerrado e registrado como timeout.
     async def test_download_timeout_stops_subprocess(self):
         with tempfile.TemporaryDirectory() as temp:
