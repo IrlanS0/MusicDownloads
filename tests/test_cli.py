@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from remessa_musicas.cli import DownloadTimeout, assign_indexes, attach_cover, build_parser, build_add_parser, execute, loading_indicator, loading_line, main, music_directory, process, prune_sessions, read_manifest, read_song_list, retry_entry, run_song, manifest_from_rows, concurrency_budget, choose_concurrency
+from remessa_musicas.cli import DownloadTimeout, assign_indexes, attach_cover, build_parser, build_add_parser, execute, loading_indicator, loading_line, main, music_directory, process, prune_sessions, read_manifest, read_song_list, retry_entry, run_song, manifest_from_rows, choose_concurrency
 
 
 class CommandTests(unittest.TestCase):
@@ -34,12 +34,12 @@ class CommandTests(unittest.TestCase):
                 ]
                 stdout.write(json.dumps({"entries": entries}).encode("utf-8"))
 
-            with patch("pathlib.Path.cwd", return_value=root), patch("sys.stdin.isatty", return_value=False), \
+            with patch("pathlib.Path.cwd", return_value=root), patch("sys.stdin.isatty", return_value=True), \
                  patch("remessa_musicas.cli.shutil.which", return_value="/usr/bin/yt-dlp"), \
                  patch("remessa_musicas.cli.process", simulate_search), \
                  patch("remessa_musicas.cli.check_tools", return_value=True), \
                  patch("remessa_musicas.cli.execute_batch", return_value=True) as download, \
-                 patch("builtins.input", side_effect=["", "Para o carro"]):
+                 patch("builtins.input", side_effect=["64", "", "Para o carro", ""]):
                 self.assertEqual(main(["find", "-f", str(source), "-de", str(root)]), 0)
             with output.open(encoding="utf-8", newline="") as file:
                 found, missing = csv.DictReader(file)
@@ -49,6 +49,7 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(missing["url"], "")
             [(manifest, destination, _)] = download.call_args.args[0]
             self.assertEqual(destination, root)
+            self.assertEqual(manifest["config"]["downloads"], 64)
             self.assertEqual([song["url"] for song in manifest["songs"]], [found["url"]])
             self.assertEqual(read_song_list(output, allow_invalid_links=True)["songs"][0]["url"], found["url"])
 
@@ -163,23 +164,21 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(error.exception.code, 2)
                 tools.assert_not_called()
 
-    # Verifica o uso de todos os processadores e a validação dos limites manuais.
+    # Verifica padrões e aceita limites positivos acima da quantidade de CPUs.
     def test_concurrency_choices(self):
-        for cores in (1, 2, 4, 8):
-            with patch("remessa_musicas.cli.os.sched_getaffinity", return_value=set(range(cores)), create=True):
-                self.assertEqual(concurrency_budget(), cores)
-                default = manifest_from_rows([("Álbum", "Faixa", "https://youtu.be/MoreViews01")])
-                self.assertEqual(default["config"]["downloads"], cores)
-                self.assertEqual(default["config"]["conversions"], cores)
-        manifest = {"config": {"downloads": 5, "conversions": 2}}
+        manifest = manifest_from_rows([("Álbum", "Faixa", "https://youtu.be/MoreViews01")])
+        self.assertEqual(manifest["config"]["downloads"], 5)
+        self.assertEqual(manifest["config"]["conversions"], 2)
         args = SimpleNamespace(downloads=None, conversions=None, yes=False)
-        with patch("remessa_musicas.cli.concurrency_budget", return_value=3), patch("sys.stdin.isatty", return_value=True), patch("builtins.input", side_effect=["4", "2", "0", "1"]), patch("sys.stderr", new_callable=io.StringIO):
+        with patch("sys.stdin.isatty", return_value=True), patch("builtins.input", side_effect=["64", "0", "32"]), patch("sys.stderr", new_callable=io.StringIO):
             choose_concurrency(manifest, args)
-        self.assertEqual(manifest["config"], {"downloads": 2, "conversions": 1})
-        args.downloads = 4
-        with patch("remessa_musicas.cli.concurrency_budget", return_value=3):
-            with self.assertRaises(ValueError):
-                choose_concurrency(manifest, args)
+        self.assertEqual((manifest["config"]["downloads"], manifest["config"]["conversions"]), (64, 32))
+        args.downloads, args.conversions = 128, 16
+        choose_concurrency(manifest, args)
+        self.assertEqual((manifest["config"]["downloads"], manifest["config"]["conversions"]), (128, 16))
+        args.downloads = 0
+        with self.assertRaises(ValueError):
+            choose_concurrency(manifest, args)
 
     # Aceita variantes inequívocas sem alterar nomes de arquivos ou valores com sinais.
     def test_flag_spelling_variants(self):
@@ -454,31 +453,36 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             ]) for path in (audio, covered)]
             self.assertEqual(hashes[0], hashes[1])
 
-    # Garante que download e conversão compartilhem o orçamento, mesmo com limites maiores.
-    async def test_shared_concurrency_budget(self):
+    # Garante que as duas etapas possam trabalhar juntas com seus próprios limites.
+    async def test_independent_concurrency_limits(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manifest = manifest_from_rows([("Álbum", str(index), f"https://youtu.be/video00000{index}") for index in range(4)])
             manifest["_retry_file"] = root / "retomada.json"
-            active = peak = 0
+            manifest["config"].update(downloads=1, conversions=1)
+            active = set()
+            overlapping = asyncio.Event()
 
             async def fake_process(command, log):
-                nonlocal active, peak
-                active += 1
-                peak = max(peak, active)
+                tool = command[0]
+                self.assertNotIn(tool, active)
+                active.add(tool)
+                if len(active) == 2:
+                    overlapping.set()
                 try:
                     await asyncio.sleep(0.005)
                     if command[0] == "yt-dlp":
                         Path(command[command.index("-o") + 1].replace("%(ext)s", "webm")).write_bytes(b"audio")
                     else:
                         self.assertEqual(command.count("-threads"), 2)
+                        await asyncio.wait_for(overlapping.wait(), timeout=1)
                         Path(command[-1]).write_bytes(b"mp3")
                 finally:
-                    active -= 1
+                    active.remove(tool)
 
-            with patch("remessa_musicas.cli.concurrency_budget", return_value=1), patch("remessa_musicas.cli.process", fake_process):
+            with patch("remessa_musicas.cli.process", fake_process):
                 self.assertTrue(await execute(manifest, root / "audio", False, root / "logs"))
-            self.assertEqual(peak, 1)
+            self.assertTrue(overlapping.is_set())
 
     # Detecta duplicatas surgidas na retomada antes de enfileirar downloads concorrentes.
     async def test_duplicate_links_before_execution(self):

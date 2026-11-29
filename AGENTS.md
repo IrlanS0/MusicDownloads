@@ -60,7 +60,7 @@ albuns:
         url: "https://www.youtube.com/watch?v=..."
 ```
 
-O teto e o padrao de concorrencia correspondem a todos os processadores logicos disponiveis, considerando afinidade quando possivel. Perguntar downloads/conversoes no terminal interativo. Permitir -dl/--downloads e -c/--conversions. Para find, -dl tambem limita buscas simultaneas. Configuracoes salvas acima do teto sao reduzidas com aviso. Com -y ou stdin redirecionado nao perguntar. Exibir limites escolhidos no resumo e na barra. Isso limita tarefas, sem garantir um percentual exato de CPU.
+Perguntar downloads/conversoes no terminal interativo. Sugerir 5/2 na ausencia de ajustes salvos. Permitir qualquer inteiro positivo, inclusive acima do numero de processadores. Permitir -dl/--downloads e -c/--conversions. Na busca de varios titulos, pedir a quantidade antes de buscar e reutiliza-la para downloads. Para find, -dl tambem define buscas simultaneas. Com -y ou stdin redirecionado, usar os valores informados ou sugeridos. Exibir limites escolhidos no resumo e na barra.
 
 ## Pipeline e concorrencia
 
@@ -73,7 +73,7 @@ Usar duas filas independentes:
 5. Executar conversoes conforme o limite escolhido.
 6. Mover o resultado concluido para a pasta final e registrar o resultado.
 
-Controlar os dois limites separadamente com `asyncio.Semaphore` e um semaforo compartilhado com o teto global. Manter fragmentos simultaneos do yt-dlp em 1 e limitar threads do FFmpeg para decodificacao, codificacao e filtros.
+Controlar cada etapa separadamente com `asyncio.Semaphore`. Manter fragmentos simultaneos do yt-dlp em 1 e limitar threads do FFmpeg para decodificacao, codificacao e filtros.
 
 Uma falha individual nao deve cancelar toda a remessa. Implementar novas tentativas com espera progressiva, registro do erro e possibilidade de retomada.
 
@@ -135,7 +135,7 @@ Inicialmente, nao empacotar tudo em um executavel unico. Manter `yt-dlp` e `ffmp
 
 - Validar uma remessa antes de iniciar.
 - Pedir confirmacao interativa.
-- Respeitar limites escolhidos por etapa e o teto global dos processadores logicos disponiveis.
+- Respeitar as quantidades escolhidas pelo usuario para cada etapa.
 - Continuar apos falhas individuais.
 - Produzir nomes seguros e resultados deterministas.
 - Gerar relatorio final de concluidos, ignorados e falhos.
