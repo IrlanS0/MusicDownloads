@@ -60,7 +60,7 @@ albuns:
         url: "https://www.youtube.com/watch?v=..."
 ```
 
-O teto de concorrencia e max(1, floor(processadores logicos disponiveis * 0.75)), considerando afinidade quando possivel. Perguntar downloads/conversoes no terminal interativo; permitir -dl/--downloads e -c/--conversions. Padroes 5/2 adaptados ao teto; configuracoes salvas acima do teto sao reduzidas com aviso e novas escolhas fora do limite sao rejeitadas. Com -y ou stdin redirecionado nao perguntar. Exibir limites escolhidos no resumo e na barra. Isso limita tarefas, sem garantir um percentual exato de CPU.
+O teto e o padrao de concorrencia correspondem a todos os processadores logicos disponiveis, considerando afinidade quando possivel. Perguntar downloads/conversoes no terminal interativo. Permitir -dl/--downloads e -c/--conversions. Para find, -dl tambem limita buscas simultaneas. Configuracoes salvas acima do teto sao reduzidas com aviso. Com -y ou stdin redirecionado nao perguntar. Exibir limites escolhidos no resumo e na barra. Isso limita tarefas, sem garantir um percentual exato de CPU.
 
 ## Pipeline e concorrencia
 
@@ -135,7 +135,7 @@ Inicialmente, nao empacotar tudo em um executavel unico. Manter `yt-dlp` e `ffmp
 
 - Validar uma remessa antes de iniciar.
 - Pedir confirmacao interativa.
-- Respeitar limites escolhidos por etapa e o teto global de 75% dos processadores disponiveis.
+- Respeitar limites escolhidos por etapa e o teto global dos processadores logicos disponiveis.
 - Continuar apos falhas individuais.
 - Produzir nomes seguros e resultados deterministas.
 - Gerar relatorio final de concluidos, ignorados e falhos.
