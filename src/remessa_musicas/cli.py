@@ -23,12 +23,14 @@ from urllib.parse import parse_qs, urlparse
 import yaml
 
 from .metadata import indexed_name, track_names
+from .search import best_video, read_search_names
 
 
 FORMATS = {"mp3", "m4a", "opus", "original"}
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "music.youtube.com"}
 METADATA_TIMEOUT = 45
 DOWNLOAD_TIMEOUT = 300
+SEARCH_LIMIT = 15
 
 
 class DownloadTimeout(RuntimeError):
@@ -310,15 +312,16 @@ def write_state(path: Path, data: dict):
 
 
 # Executa uma ferramenta externa e encerra o processo se a tarefa for cancelada.
-async def process(command: list[str], log: Path):
+async def process(command: list[str], log: Path, *, stdout=None):
     timeout = None
     if command[0] == "yt-dlp":
-        timeout = METADATA_TIMEOUT if "--skip-download" in command else DOWNLOAD_TIMEOUT
+        timeout = METADATA_TIMEOUT if "--skip-download" in command or "--flat-playlist" in command else DOWNLOAD_TIMEOUT
         command = [command[0], "--socket-timeout", "20", *command[1:]]
     with log.open("ab") as output:
         separate_group = timeout is not None and os.name == "posix"
         proc = await asyncio.create_subprocess_exec(
-            *command, stdout=output, stderr=asyncio.subprocess.STDOUT, start_new_session=separate_group
+            *command, stdout=stdout if stdout is not None else output,
+            stderr=output if stdout is not None else asyncio.subprocess.STDOUT, start_new_session=separate_group
         )
         try:
             code = await asyncio.wait_for(proc.wait(), timeout)
@@ -982,7 +985,8 @@ class PortugueseParser(argparse.ArgumentParser):
 # Define as flags em inglês e suas descrições em português.
 def build_parser():
     parser = PortugueseParser(prog="musics", add_help=False, allow_abbrev=False,
-                              description="Baixa e organiza remessas de áudio.")
+                              description="Baixa e organiza remessas de áudio.",
+                              epilog="Comandos: musics add, musics find e musics rm. Use -h após o comando para ver as opções.")
     parser._optionals.title = "Opções"
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
     actions = parser.add_mutually_exclusive_group(required=True)
@@ -1000,12 +1004,16 @@ def build_parser():
 
 # Define as opções para cadastrar uma faixa ou importar uma lista de faixas.
 def build_add_parser(command="add"):
+    descriptions = {"rm": "Remove músicas da biblioteca.",
+                    "add": "Adiciona uma música ou importa uma lista de músicas.",
+                    "find": "Busca músicas no YouTube pelo nome e oferece o download."}
     parser = PortugueseParser(prog=f"music {command}", add_help=False, allow_abbrev=False,
-                              description="Remove músicas da biblioteca." if command == "rm" else "Adiciona uma música ou importa uma lista de músicas.")
+                              description=descriptions[command])
     parser._optionals.title = "Opções"
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
     parser.add_argument("-f", "--file", nargs="?", const="", metavar="ARQUIVO",
-                        help="lê músicas de um arquivo CSV, TXT ou YAML; sem arquivo, pergunta o caminho")
+                        help=("lê nomes de um arquivo TXT ou CSV; sem arquivo, pergunta o caminho" if command == "find"
+                              else "lê músicas de um arquivo CSV, TXT ou YAML; sem arquivo, pergunta o caminho"))
     parser.add_argument("-de", "--destination", type=Path, metavar="PASTA",
                         help="substitui a pasta de músicas padrão")
     parser.add_argument("-y", "--yes", action="store_true", help="confirma a operação sem perguntar")
@@ -1017,7 +1025,7 @@ def build_add_parser(command="add"):
 # Escolhe um diretório de logs estável para cada arquivo de entrada.
 def logs_for_file(path: Path):
     identifier = hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:8]
-    return Path.cwd() / "downloads" / f"{safe_name(path.stem)}-{identifier}"
+    return Path.cwd() / "downloads" / f"{safe_name(path.stem.lstrip('.') or 'lista')}-{identifier}"
 
 
 # Solicita os dados e inicia o download de uma ou várias faixas.
@@ -1049,6 +1057,113 @@ def read_input_file(path):
     if path.suffix.casefold() in {".csv", ".txt"}:
         return read_song_list(path, allow_invalid_links=True)
     return read_manifest(path, allow_invalid_links=True)
+
+
+# Consulta títulos em paralelo, preservando a ordem da lista no resultado.
+async def search_songs(names, log):
+    limit = asyncio.Semaphore(min(3, concurrency_budget()))
+
+    async def search_one(name):
+        row = {"nome": name, "url": "", "titulo_encontrado": "", "visualizacoes": "",
+               "status": "não encontrada"}
+        async with limit:
+            try:
+                with tempfile.TemporaryFile() as output:
+                    await process(["yt-dlp", "--ignore-config", "--flat-playlist", "--dump-single-json",
+                                   f"ytsearch{SEARCH_LIMIT}:{name}"], log, stdout=output)
+                    output.seek(0)
+                    payload = json.load(output)
+                if not isinstance(payload, dict) or not isinstance(payload.get("entries"), list):
+                    raise ValueError("formato inesperado na resposta do yt-dlp")
+                match = best_video(name, payload["entries"])
+            except (OSError, ValueError, RuntimeError) as exc:
+                log_message(f"[{name}] falha na busca: {exc}", file=sys.stderr)
+                return {**row, "status": "erro na busca"}
+        if match:
+            log_message(f"[{name}] {match['titulo_encontrado']} — {match['url']}")
+            return {**row, **match, "status": "encontrada"}
+        log_message(f"[{name}] nenhuma correspondência encontrada")
+        return row
+
+    return await asyncio.gather(*(search_one(name) for name in names))
+
+
+# Salva todas as buscas em um CSV que também pode ser passado ao comando add.
+def write_search_results(path, album, rows):
+    output = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False)
+    temporary = Path(output.name)
+    try:
+        with output:
+            writer = csv.DictWriter(output, fieldnames=["album", "nome", "url", "consulta", "titulo_encontrado", "visualizacoes", "status"])
+            writer.writeheader()
+            writer.writerows({"album": album, **row, "consulta": row["nome"], "nome": clean_search_name(row["nome"])} for row in rows)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+# Busca um nome ou uma lista, salva o resultado e oferece baixar os vídeos encontrados.
+def find_songs(argv):
+    args = build_add_parser("find").parse_args(argv)
+    output = None
+    album = None
+    if args.file is None:
+        name = input("Nome da música (ou Artista - Música): ").strip()
+        if not name:
+            raise ValueError("informe o nome da música")
+        names = [name]
+        logs = Path.cwd() / "downloads" / "find"
+    else:
+        filename = args.file or input("Caminho do arquivo TXT ou CSV: ").strip()
+        if not filename:
+            raise ValueError("informe o caminho do arquivo")
+        path = Path(filename).expanduser()
+        names = read_search_names(path)
+        output = path.with_name(f"{path.stem}_find.csv")
+        try:
+            album = safe_name(path.stem)
+        except ValueError:
+            album = "Busca"
+        logs = logs_for_file(output)
+    if not shutil.which("yt-dlp"):
+        raise ValueError("yt-dlp não encontrado. Consulte 'musics -dg'.")
+    logs.mkdir(parents=True, exist_ok=True)
+    print(f"Buscando {len(names)} faixa(s) no YouTube...", flush=True)
+    rows = asyncio.run(search_songs(names, logs / "busca.log"))
+    if output is not None:
+        write_search_results(output, album, rows)
+        print(f"Resultado da busca: {output}")
+    found = [row for row in rows if row["url"]]
+    if not found:
+        return 1
+    if not args.yes:
+        try:
+            answer = input(f"Baixar {len(found)} faixa(s) encontrada(s)? [S/n] ").strip().casefold()
+            while answer not in {"", "s", "sim", "n", "não", "nao"}:
+                answer = input("Responda s ou n [S/n]: ").strip().casefold()
+        except EOFError:
+            return 0
+        if answer in {"n", "não", "nao"}:
+            return 0
+    if output is None:
+        album = safe_name(input("Nome do álbum: ").strip())
+    elif not args.yes:
+        album = safe_name(input(f"Nome do álbum (Enter para usar {album}): ").strip() or album)
+        write_search_results(output, album, rows)
+    if not check_tools():
+        return 1
+    manifest = manifest_from_rows([(album, clean_search_name(row["nome"]), row["url"]) for row in found])
+    manifest["_auto_names"] = True
+    destination = args.destination.expanduser() if args.destination else music_directory()
+    if output is None:
+        logs = Path.cwd() / "downloads" / f"add-{manifest['songs'][0]['key']}"
+    choose_concurrency(manifest, args)
+    return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=not args.yes)) else 1
+
+
+# Preserva títulos pesquisados que contenham separadores de caminho.
+def clean_search_name(name):
+    return safe_name(name.replace("/", "_").replace("\\", "_").strip().lstrip(".").strip() or "Faixa")
 
 
 # Lê apenas álbum e nome para remover faixas, aceitando listas com ou sem URL.
@@ -1135,9 +1250,10 @@ def remove_songs(argv):
 # Interpreta os argumentos e encaminha a operação solicitada pelo usuário.
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] in {"add", "rm"}:
+    commands = {"add": add_songs, "rm": remove_songs, "find": find_songs}
+    if argv and argv[0] in commands:
         try:
-            return remove_songs(argv[1:]) if argv[0] == "rm" else add_songs(argv[1:])
+            return commands[argv[0]](argv[1:])
         except (OSError, ValueError, yaml.YAMLError, json.JSONDecodeError, EOFError) as exc:
             print(f"Erro: {exc}", file=sys.stderr)
             return 2

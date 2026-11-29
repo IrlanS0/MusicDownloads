@@ -85,6 +85,20 @@ music add -f minha-remessa.yaml
 musics -r minha-remessa.yaml
 ```
 
+### Buscar músicas pelo nome
+
+```bash
+musics find
+musics find -f minhas-musicas.txt
+musics find -f minhas-musicas.csv
+```
+
+No TXT, escreva um nome por linha. No CSV, use uma única coluna com os nomes, com ou sem cabeçalho `nome`. Para distinguir faixas com o mesmo nome, informe `Artista - Música`. A busca avalia até 15 resultados do YouTube por entrada e escolhe o vídeo correspondente com mais visualizações entre os que têm essa contagem. Quando a contagem não aparece em nenhum deles, usa a primeira correspondência.
+
+O modo por arquivo gera `<nome>_find.csv` na mesma pasta do original. O CSV registra a consulta, o link, o título encontrado, as visualizações e o status. Faixas sem resultado ficam com a URL em branco. Você pode revisar esse arquivo e reaproveitá-lo com `musics add -f <nome>_find.csv`. Reexecutar a busca para a mesma lista atualiza o CSV gerado.
+
+Quando há resultados, `find` pergunta se você quer baixá-los. Enter confirma e `n` encerra após a busca. Depois da confirmação, informe o álbum. No modo por arquivo, Enter no álbum usa o nome da lista. Apenas os resultados encontrados são baixados.
+
 ### Retomada de falhas e interrupções
 
 O programa mantém automaticamente `downloads/retomada.json` no diretório de onde você executa os comandos. Essa fila reúne faixas pendentes de diferentes remessas (YAML, CSV, TXT ou cadastro interativo), incluindo falhas de download, conversão e publicação do áudio. Cada item preserva álbum, nome, URL, formato, qualidade, configurações e destino. A fila é atualizada a cada resultado: faixas concluídas são removidas; falhas e faixas interrompidas permanecem. Execute no mesmo diretório para encontrar a fila padrão.
