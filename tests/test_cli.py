@@ -5,13 +5,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from types import SimpleNamespace
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from remessa_musicas.cli import attach_cover, build_parser, build_add_parser, execute, loading_indicator, loading_line, main, music_directory, prune_sessions, read_manifest, read_song_list, retry_entry, logs_for_file, run_song, manifest_from_rows, concurrency_budget, choose_concurrency
+from remessa_musicas.cli import DownloadTimeout, attach_cover, build_parser, build_add_parser, execute, loading_indicator, loading_line, main, music_directory, process, prune_sessions, read_manifest, read_song_list, run_song, manifest_from_rows, concurrency_budget, choose_concurrency
 
 
 class CommandTests(unittest.TestCase):
@@ -20,7 +21,7 @@ class CommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             source = root / "lista.csv"
-            source.write_text("album,url\nMinha pasta,https://youtu.be/missing\nMinha pasta,https://youtu.be/known\n", encoding="utf-8")
+            source.write_text("album,url\nMinha pasta,https://youtu.be/Missing0001\nMinha pasta,https://youtu.be/Known000001\n", encoding="utf-8")
             destination = root / "musicas"
             lookups = []
             cover_commands = []
@@ -28,7 +29,7 @@ class CommandTests(unittest.TestCase):
             async def fake_process(command, log):
                 if "--write-info-json" in command:
                     lookups.append(command[-1])
-                    if command[-1].endswith("/missing"):
+                    if command[-1].endswith("/Missing0001"):
                         raise RuntimeError("metadados indisponíveis")
                     folder = Path(command[command.index("-o") + 1]).parent
                     (folder / "metadata.info.json").write_text(json.dumps({
@@ -51,11 +52,11 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual((pending["name"], pending["index"]), ("", 1))
                 self.assertTrue((destination / "Minha pasta" / "2 - Canção (Ao vivo) - Banda feat. Convidada.mp3").exists())
                 self.assertEqual(len(cover_commands), 1)
-                with patch("builtins.input", side_effect=["s", "n", "Meu título"]):
+                with patch("builtins.input", side_effect=["s", "Meu título"]):
                     self.assertEqual(main(["-r", "-f"]), 0)
                 self.assertEqual(json.loads(saved.read_text())["items"], [])
                 self.assertTrue((destination / "Minha pasta" / "1 - Meu título - Artista desconhecido.mp3").exists())
-                self.assertEqual(lookups.count("https://youtu.be/missing"), 2)
+                self.assertEqual(lookups.count("https://youtu.be/Missing0001"), 2)
                 self.assertEqual(main(["add", "-f", str(source), "-de", str(destination), "-y"]), 0)
 
     # Exclui somente os áudios pedidos e respeita o cancelamento interativo.
@@ -157,29 +158,49 @@ class CommandTests(unittest.TestCase):
                     self.assertIn("\nVocê quis dizer", output.getvalue())
                 tools.assert_not_called()
 
-    # Confere que editar a retomada CSV atualiza a fila sem modificar o arquivo original.
-    def test_resume_csv_edits_url(self):
+    # Verifica que a correção só é oferecida depois de concluir as faixas válidas.
+    def test_repairs_links_after_downloads(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             source = root / "lista.csv"
-            content = "album,nome,url\nÁlbum,Faixa,https://youtu.be/old\n"
+            content = ("album,nome,url\n"
+                       "Álbum,Busca,https://www.youtube.com/results?search_query=Busca\n"
+                       "Álbum,Demorada,https://youtu.be/OldLink0001\n"
+                       "Álbum,Válida,https://youtu.be/GoodLink001\n")
             source.write_text(content, encoding="utf-8")
-            manifest = read_song_list(source)
-            with patch("pathlib.Path.cwd", return_value=root):
-                logs = logs_for_file(source)
-                queue = root / "downloads" / "retomada.json"
-                queue.parent.mkdir()
-                queue.write_text(json.dumps({"version": 1, "items": [retry_entry(manifest["songs"][0], manifest, root / "audio", logs)]}))
-                with patch("remessa_musicas.cli.check_tools", return_value=True), patch("remessa_musicas.cli.execute_with_loading", return_value=False) as run, patch("builtins.input", side_effect=["s", "s", "https://youtu.be/new"]):
-                    self.assertEqual(main(["-r", "-f", str(source), "-de", str(root / "audio")]), 1)
-            self.assertEqual(run.call_args.args[0]["songs"][0]["url"], "https://youtu.be/new")
-            self.assertEqual(json.loads(queue.read_text())["items"][0]["url"], "https://youtu.be/new")
+            audio = root / "audio"
+            timed_out = []
+
+            async def simulate(command, log):
+                if "--skip-download" in command:
+                    self.assertNotIn("/results?", command[-1])
+                elif command[0] == "yt-dlp":
+                    if command[-1].endswith("/OldLink0001"):
+                        timed_out.append(command[-1])
+                        raise DownloadTimeout("tempo limite")
+                    Path(command[command.index("-o") + 1].replace("%(ext)s", "m4a")).write_bytes(b"audio")
+                else:
+                    Path(command[-1]).write_bytes(b"mp3")
+
+            answers = iter(["s", "s", "https://youtu.be/GoodLink001", "https://youtu.be/NewLink0001", ""])
+
+            def respond(prompt):
+                if "Corrigir links" in prompt:
+                    self.assertTrue((audio / "Álbum" / "3 - Válida - Artista desconhecido.mp3").exists())
+                return next(answers)
+
+            with patch("pathlib.Path.cwd", return_value=root), patch("sys.stdin.isatty", return_value=False), patch("remessa_musicas.cli.check_tools", return_value=True), patch("remessa_musicas.cli.process", simulate), patch("builtins.input", side_effect=respond):
+                self.assertEqual(main(["add", "-f", str(source), "-de", str(audio)]), 1)
+            queue = root / "downloads" / "retomada.json"
+            self.assertEqual([item["name"] for item in json.loads(queue.read_text())["items"]], ["Demorada"])
+            self.assertTrue((audio / "Álbum" / "1 - Busca - Artista desconhecido.mp3").exists())
+            self.assertEqual(len(timed_out), 1)
             self.assertEqual(source.read_text(encoding="utf-8"), content)
 
     # Confere o cadastro interativo e o download imediato sem invocar ferramentas externas.
     def test_add_single(self):
         with tempfile.TemporaryDirectory() as temp:
-            values = iter(["Meu álbum", "https://youtu.be/example"])
+            values = iter(["Meu álbum", "https://youtu.be/Example0001"])
             async def fake_execute(*args):
                 return True
 
@@ -196,7 +217,7 @@ class CommandTests(unittest.TestCase):
     def test_add_from_csv(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "lista.csv"
-            path.write_text("album,nome,url\nÁlbum 1,Faixa 1,https://youtu.be/one\nÁlbum 2,Faixa 2,https://youtu.be/two\n", encoding="utf-8")
+            path.write_text("album,nome,url\nÁlbum 1,Faixa 1,https://youtu.be/OneVideo001\nÁlbum 2,Faixa 2,https://youtu.be/TwoVideo001\n", encoding="utf-8")
             async def fake_execute(*args):
                 return True
 
@@ -230,12 +251,12 @@ class CommandTests(unittest.TestCase):
 class ManifestTests(unittest.TestCase):
     # Evita o mesmo vídeo no álbum, inclusive com URLs diferentes e parâmetros extras.
     def test_duplicate_video_links(self):
-        rows = [("Álbum", "Primeira", "https://www.youtube.com/watch?v=AbC123&list=lista"),
-                ("Álbum", "Mesmo link", "https://www.youtube.com/watch?v=AbC123&list=lista"),
-                ("Álbum", "Curto", "https://youtu.be/AbC123?t=30"),
-                ("Álbum", "Short", "https://www.youtube.com/shorts/AbC123"),
-                ("Álbum", "Outro vídeo", "https://music.youtube.com/watch?v=abc123"),
-                ("Outro álbum", "Permitida", "https://youtu.be/AbC123")]
+        rows = [("Álbum", "Primeira", "https://www.youtube.com/watch?v=AbC12345678&list=lista"),
+                ("Álbum", "Mesmo link", "https://www.youtube.com/watch?v=AbC12345678&list=lista"),
+                ("Álbum", "Curto", "https://youtu.be/AbC12345678?t=30"),
+                ("Álbum", "Short", "https://www.youtube.com/shorts/AbC12345678"),
+                ("Álbum", "Outro vídeo", "https://music.youtube.com/watch?v=abc12345678"),
+                ("Outro álbum", "Permitida", "https://youtu.be/AbC12345678")]
         with patch("sys.stderr", new_callable=io.StringIO) as warnings:
             manifest = manifest_from_rows(rows)
         self.assertEqual([song["name"] for song in manifest["songs"]], ["Primeira", "Outro vídeo", "Permitida"])
@@ -245,15 +266,15 @@ class ManifestTests(unittest.TestCase):
     def test_import_formats(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "lista.txt"
-            path.write_text("# Comentário\nÁlbum | Faixa 1 | https://youtu.be/one\nÁlbum | Faixa 2 | https://youtu.be/two\n", encoding="utf-8")
+            path.write_text("# Comentário\nÁlbum | Faixa 1 | https://youtu.be/OneVideo001\nÁlbum | Faixa 2 | https://youtu.be/TwoVideo001\n", encoding="utf-8")
             manifest = read_song_list(path)
             self.assertEqual(manifest["albums"], ["Álbum"])
             self.assertEqual(len(manifest["songs"]), 2)
-            path.write_text("Álbum | Faixa | https://youtu.be/one\nÁlbum | Faixa | https://youtu.be/two\n", encoding="utf-8")
+            path.write_text("Álbum | Faixa | https://youtu.be/OneVideo001\nÁlbum | Faixa | https://youtu.be/TwoVideo001\n", encoding="utf-8")
             with patch("sys.stderr", new_callable=io.StringIO) as warnings:
                 manifest = read_song_list(path)
             self.assertEqual(len(manifest["songs"]), 1)
-            self.assertEqual(manifest["songs"][0]["url"], "https://youtu.be/one")
+            self.assertEqual(manifest["songs"][0]["url"], "https://youtu.be/OneVideo001")
             self.assertIn("música repetida", warnings.getvalue())
             path.write_text("linha incompleta\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "linha 1"):
@@ -284,16 +305,16 @@ class ManifestTests(unittest.TestCase):
     def test_rejects_path_traversal_and_duplicate_names(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "remessa.yaml"
-            path.write_text('albuns:\n  - nome: "../fora"\n    musicas:\n      - nome: Teste\n        url: https://youtu.be/example\n')
+            path.write_text('albuns:\n  - nome: "../fora"\n    musicas:\n      - nome: Teste\n        url: https://youtu.be/Example0001\n')
             with self.assertRaises(ValueError):
                 read_manifest(path)
-            path.write_text('albuns:\n  - nome: Dentro\n    musicas:\n      - nome: Teste\n        url: https://youtu.be/one\n      - nome: teste\n        url: https://youtu.be/two\n')
+            path.write_text('albuns:\n  - nome: Dentro\n    musicas:\n      - nome: Teste\n        url: https://youtu.be/OneVideo001\n      - nome: teste\n        url: https://youtu.be/TwoVideo001\n')
             with patch("sys.stderr", new_callable=io.StringIO) as warnings:
                 manifest = read_manifest(path)
             self.assertEqual(len(manifest["songs"]), 1)
-            self.assertEqual(manifest["songs"][0]["url"], "https://youtu.be/one")
+            self.assertEqual(manifest["songs"][0]["url"], "https://youtu.be/OneVideo001")
             self.assertIn("música repetida", warnings.getvalue())
-            path.write_text('pasta: Antigo\nmusicas:\n  - nome: Teste\n    url: https://youtu.be/one\n')
+            path.write_text('pasta: Antigo\nmusicas:\n  - nome: Teste\n    url: https://youtu.be/OneVideo001\n')
             with self.assertRaisesRegex(ValueError, "formato antigo"):
                 read_manifest(path)
 
@@ -307,6 +328,24 @@ class ManifestTests(unittest.TestCase):
 
 
 class ExecutionTests(unittest.IsolatedAsyncioTestCase):
+    # Confirma que um processo travado é encerrado e registrado como timeout.
+    async def test_download_timeout_stops_subprocess(self):
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "execucao.log"
+            spawn = asyncio.create_subprocess_exec
+            children = []
+
+            async def start(*command, **options):
+                child = await spawn(sys.executable, "-c", "import time; time.sleep(30)", **options)
+                children.append(child)
+                return child
+
+            with patch("remessa_musicas.cli.DOWNLOAD_TIMEOUT", 0.1), patch("remessa_musicas.cli.asyncio.create_subprocess_exec", side_effect=start):
+                with self.assertRaises(DownloadTimeout):
+                    await process(["yt-dlp", "https://youtu.be/GoodLink001"], log)
+            self.assertIsNotNone(children[0].returncode)
+            self.assertIn("excedeu o prazo", log.read_text())
+
     # A capa deve preservar todos os pacotes de áudio e os metadados do MP3.
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg e FFprobe necessários")
     async def test_attach_cover_preserves_complete_audio(self):
@@ -338,7 +377,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_shared_concurrency_budget(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manifest = manifest_from_rows([("Álbum", str(index), f"https://youtu.be/video{index}") for index in range(4)])
+            manifest = manifest_from_rows([("Álbum", str(index), f"https://youtu.be/video00000{index}") for index in range(4)])
             manifest["_retry_file"] = root / "retomada.json"
             active = peak = 0
 
@@ -364,14 +403,14 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_duplicate_links_before_execution(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manifest = manifest_from_rows([("Álbum", "Primeira", "https://youtu.be/one"), ("Álbum", "Segunda", "https://youtu.be/two")])
-            manifest["songs"][1]["url"] = "https://www.youtube.com/watch?v=one&list=radio"
+            manifest = manifest_from_rows([("Álbum", "Primeira", "https://youtu.be/OneVideo001"), ("Álbum", "Segunda", "https://youtu.be/TwoVideo001")])
+            manifest["songs"][1]["url"] = "https://www.youtube.com/watch?v=OneVideo001&list=radio"
             manifest["_retry_file"] = root / "retomada.json"
             called = []
 
             async def fail(song, *args):
                 called.append(song["name"])
-                return {"status": "falhou", "error": "sem conexão"}
+                return {"status": "falhou", "error": "sem conexão", "repair_link": True}
 
             with patch("remessa_musicas.cli.run_song", fail), patch("sys.stderr", new_callable=io.StringIO) as warnings:
                 self.assertFalse(await execute(manifest, root / "audio", False, root / "logs"))
@@ -384,7 +423,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as temp:
             audio = Path(temp) / "Músicas"
             logs = Path(temp) / "logs"
-            song = {"album": "teste", "name": "musics1", "url": "https://youtu.be/example", "key": "faixa"}
+            song = {"album": "teste", "name": "musics1", "url": "https://youtu.be/Example0001", "key": "faixa"}
             manifest = {"format": "mp3", "quality": 192, "config": {"attempts": 1, "delay": 0}}
             original_replace = os.replace
 
@@ -410,7 +449,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             audio = Path(temp) / "Músicas"
             logs = Path(temp) / "projeto" / "downloads" / "Lote"
             audio.mkdir(parents=True)
-            song = {"album": "Lote", "name": "Exemplo", "url": "https://youtu.be/example", "key": "faixa"}
+            song = {"album": "Lote", "name": "Exemplo", "url": "https://youtu.be/Example0001", "key": "faixa"}
             manifest = {"format": "original", "config": {"attempts": 1, "delay": 0}}
 
             async def fake_process(command, log):
@@ -500,12 +539,12 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             root = Path(temp)
             queue = root / "retomada.json"
             source = root / "lista.txt"
-            source.write_text("Álbum | Um | https://youtu.be/one\nÁlbum | Dois | https://youtu.be/two\n", encoding="utf-8")
+            source.write_text("Álbum | Um | https://youtu.be/OneVideo001\nÁlbum | Dois | https://youtu.be/TwoVideo001\n", encoding="utf-8")
             manifest = read_song_list(source)
             manifest["_retry_file"] = queue
 
             async def fail(song, *args):
-                return {"status": "falhou", "error": "sem conexão"}
+                return {"status": "falhou", "error": "sem conexão", "repair_link": True}
 
             with patch("remessa_musicas.cli.run_song", fail):
                 self.assertFalse(await execute(manifest, root / "audio", False, root / "logs"))
@@ -525,13 +564,13 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await asyncio.to_thread(main, ["-r", "-y"]), 0)
                 remaining = json.loads(default_queue.read_text())["items"]
                 self.assertEqual(len(remaining), 1)
-                with patch("remessa_musicas.cli.run_song", fail), patch("builtins.input", side_effect=["s", "s", "https://example.com/invalido", "https://youtu.be/replacement"]), patch("sys.stderr", new_callable=io.StringIO) as warnings:
+                with patch("remessa_musicas.cli.run_song", fail), patch("builtins.input", side_effect=["s", "s", "https://example.com/invalido", "https://youtu.be/Replace0001"]), patch("sys.stderr", new_callable=io.StringIO) as warnings:
                     self.assertEqual(await asyncio.to_thread(main, ["-r", "-f"]), 1)
                 edited = json.loads(default_queue.read_text())["items"]
                 self.assertEqual(len(edited), 1)
-                self.assertEqual(edited[0]["url"], "https://youtu.be/replacement")
-                self.assertIn("somente URLs HTTPS do YouTube", warnings.getvalue())
-                with patch("builtins.input", side_effect=["s", "s", ""]):
+                self.assertEqual(edited[0]["url"], "https://youtu.be/Replace0001")
+                self.assertIn("link HTTPS direto", warnings.getvalue())
+                with patch("builtins.input", side_effect=["s"]):
                     self.assertEqual(await asyncio.to_thread(main, ["-r", "-f", str(default_queue)]), 0)
                 self.assertEqual(json.loads(default_queue.read_text())["items"], [])
                 self.assertEqual(await asyncio.to_thread(main, ["-r", "-f", str(default_queue), "-y"]), 0)
