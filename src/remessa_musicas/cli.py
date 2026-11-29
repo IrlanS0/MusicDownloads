@@ -464,12 +464,17 @@ async def attach_cover(audio, temp, log):
                     if path.suffix.casefold() in {".jpg", ".jpeg", ".png", ".webp", ".avif"}), None)
     if picture is None:
         return audio
+    cover = temp / "capa.jpg"
     covered = temp / "com-capa.mp3"
     try:
-        await process(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                       "-i", str(audio), "-threads", "1", "-i", str(picture),
-                       "-map", "0:a:0", "-map", "1:v:0", "-c:a", "copy", "-c:v", "mjpeg",
-                       "-frames:v", "1", "-threads:v", "1", "-disposition:v", "attached_pic",
+        ffmpeg = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
+        # O limite de um quadro vale só para gerar a imagem. No MP3 ele corta o áudio.
+        await process([*ffmpeg, "-threads", "1", "-i", str(picture), "-map", "0:v:0",
+                       "-c:v", "mjpeg", "-frames:v", "1", "-threads:v", "1",
+                       "-update", "1", str(cover)], log)
+        await process([*ffmpeg, "-i", str(audio), "-i", str(cover),
+                       "-map", "0:a:0", "-map", "1:v:0", "-c", "copy",
+                       "-map_metadata", "0", "-disposition:v", "attached_pic",
                        "-metadata:s:v", "comment=Cover (front)", "-id3v2_version", "3", str(covered)], log)
         if covered.is_file() and covered.stat().st_size:
             return covered

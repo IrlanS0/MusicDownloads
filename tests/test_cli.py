@@ -3,13 +3,15 @@ import errno
 import io
 import json
 import os
+import shutil
+import subprocess
 from types import SimpleNamespace
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from remessa_musicas.cli import build_parser, build_add_parser, execute, loading_indicator, loading_line, main, music_directory, prune_sessions, read_manifest, read_song_list, retry_entry, logs_for_file, run_song, manifest_from_rows, concurrency_budget, choose_concurrency
+from remessa_musicas.cli import attach_cover, build_parser, build_add_parser, execute, loading_indicator, loading_line, main, music_directory, prune_sessions, read_manifest, read_song_list, retry_entry, logs_for_file, run_song, manifest_from_rows, concurrency_budget, choose_concurrency
 
 
 class CommandTests(unittest.TestCase):
@@ -305,6 +307,33 @@ class ManifestTests(unittest.TestCase):
 
 
 class ExecutionTests(unittest.IsolatedAsyncioTestCase):
+    # A capa deve preservar todos os pacotes de áudio e os metadados do MP3.
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg e FFprobe necessários")
+    async def test_attach_cover_preserves_complete_audio(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            audio = root / "convertido.mp3"
+            await asyncio.to_thread(subprocess.run, [
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=64x64",
+                "-frames:v", "1", "-threads:v", "1", str(root / "metadata.png")
+            ], check=True)
+            await asyncio.to_thread(subprocess.run, [
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=90",
+                "-metadata", "title=Faixa completa", "-metadata", "artist=Artista", str(audio)
+            ], check=True)
+            covered = await attach_cover(audio, root, root / "ffmpeg.log")
+            details = json.loads(subprocess.check_output([
+                "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", str(covered)
+            ]))
+            self.assertTrue(any(stream["disposition"]["attached_pic"] for stream in details["streams"]))
+            self.assertEqual(details["format"]["tags"]["title"], "Faixa completa")
+            self.assertEqual(details["format"]["tags"]["artist"], "Artista")
+            self.assertAlmostEqual(float(details["format"]["duration"]), 90, delta=0.1)
+            hashes = [subprocess.check_output([
+                "ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0", "-c", "copy", "-f", "hash", "-"
+            ]) for path in (audio, covered)]
+            self.assertEqual(hashes[0], hashes[1])
+
     # Garante que download e conversão compartilhem o orçamento, mesmo com limites maiores.
     async def test_shared_concurrency_budget(self):
         with tempfile.TemporaryDirectory() as temp:
