@@ -16,9 +16,9 @@ O programa deve ser um orquestrador robusto de ferramentas locais. Nao automatiz
 - Interface de terminal: preferencialmente Rich.
 - CLI: argparse ou Typer, escolhendo uma unica opcao durante a implementacao.
 - Comandos planejados:
-  - `music add` / `musics add`: coleta album, nome e URL de uma faixa e inicia o download.
+  - `music add` / `musics add`: coleta album e URL e consulta os metadados da faixa pelo yt-dlp.
   - `music rm` / `musics rm`: pergunta album e nome para remover audio; `rm -f [arquivo]` aceita CSV/TXT/YAML com URLs opcionais. Mostrar arquivos e confirmar antes de excluir (ou usar -y); nao seguir links simbolicos, nao excluir pastas/logs/outros tipos de arquivo. Flags de concorrencia aceitas por compatibilidade, sem efeito na exclusao sequencial.
-  - `music add -f <lista.csv|lista.txt>`: importa varias faixas agrupadas por album, com CSV `album,nome,url` ou TXT `album | nome | URL`; `-f` sem argumento pergunta o caminho.
+  - `music add -f <arquivo>`: importa faixas agrupadas por album. O nome e opcional em CSV, TXT e YAML e serve como reserva se a consulta nao fornecer titulo. `-f` sem argumento pergunta o caminho.
   - `musics -dg` / `musics --diagnose`
   - `musics -v <remessa.yaml>` / `musics --validate <remessa.yaml>`
   - `music add -f <remessa.yaml>` / `musics add --file <remessa.yaml>`
@@ -33,6 +33,7 @@ O programa deve ser um orquestrador robusto de ferramentas locais. Nao automatiz
 - Salvar audio em pasta de Musicas padrao do SO, mais subpasta por album. Uma remessa YAML pode definir varios albuns em `albuns: [{nome, musicas: [{nome, url}]}]`. Logs e estado ficam no `downloads/<identificador-da-remessa>` do diretorio de trabalho; conservar tres sessoes recentes de logs, preservando `resultado.json` para retomada.
 - Quando uma faixa tiver o mesmo nome de outra no mesmo album, avisar e manter apenas a primeira ocorrencia; albuns diferentes podem conter nomes de faixa iguais.
 - Verificar links repetidos por album, mantendo apenas a primeira faixa mesmo com nomes diferentes. Comparar o ID do video nas formas watch/youtu.be/shorts/embed/live, ignorando parametros extras; verificar novamente antes do download e apos edicao de URLs na retomada. Permitir o mesmo video em albuns diferentes.
+- Consultar titulo, artista e miniatura com yt-dlp. Salvar faixas novas no padrao `Indice - Musica - Artista`, numerado por pasta, sem marcadores promocionais e com versoes e participacoes preservadas. Incorporar a miniatura ao MP3 quando possivel. Guardar titulos ausentes na fila com o indice reservado e pedir o titulo na retomada interativa se a nova consulta falhar.
 - Adicionar comentario breve antes de cada funcao explicando sua finalidade.
 
 ## Formato preliminar da remessa
