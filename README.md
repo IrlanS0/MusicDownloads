@@ -93,11 +93,11 @@ musics find -f minhas-musicas.txt
 musics find -f minhas-musicas.csv
 ```
 
-No TXT, escreva um nome por linha. No CSV, use uma única coluna com os nomes, com ou sem cabeçalho `nome`. Para distinguir faixas com o mesmo nome, informe `Artista - Música`. A busca avalia até 15 resultados do YouTube por entrada e escolhe o vídeo correspondente com mais visualizações entre os que têm essa contagem. Quando a contagem não aparece em nenhum deles, usa a primeira correspondência.
+No TXT, escreva um nome por linha. No CSV, use uma coluna com os nomes, com ou sem cabeçalho `nome`. Para definir o álbum por faixa, use as colunas `nome,album`. Linhas sem álbum usam o nome do arquivo sem a extensão, assim como as listas TXT. Para distinguir faixas com o mesmo nome, informe `Artista - Música`. A busca avalia até 15 resultados do YouTube por entrada e escolhe o vídeo correspondente com mais visualizações entre os que têm essa contagem. Quando a contagem não aparece em nenhum deles, usa a primeira correspondência.
 
 O modo por arquivo gera `<nome>_find.csv` na mesma pasta do original. O CSV registra a consulta, o link, o título encontrado, as visualizações e o status. Faixas sem resultado ficam com a URL em branco. Você pode revisar esse arquivo e reaproveitá-lo com `musics add -f <nome>_find.csv`. Reexecutar a busca para a mesma lista atualiza o CSV gerado.
 
-Quando há resultados, `find` pergunta se você quer baixá-los. Enter confirma e `n` encerra após a busca. Depois da confirmação, informe o álbum. No modo por arquivo, Enter no álbum usa o nome da lista. Apenas os resultados encontrados são baixados.
+Quando há resultados, `find` pergunta se você quer baixá-los. Enter confirma e `n` encerra após a busca. Com `-f`, o álbum vem da lista e já aparece no CSV gerado. A busca avulsa pede o álbum após a confirmação. Apenas os resultados encontrados são baixados.
 
 ### Retomada de falhas e interrupções
 

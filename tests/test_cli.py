@@ -17,12 +17,12 @@ from remessa_musicas.cli import DownloadTimeout, assign_indexes, attach_cover, b
 
 
 class CommandTests(unittest.TestCase):
-    # Verifica o ranking, o arquivo de saída e a confirmação padrão de download.
+    # Verifica o ranking e o uso dos álbuns do CSV sem solicitá-los no terminal.
     def test_find_batch_writes_csv_and_downloads_found_tracks(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             source = root / "minhas.csv"
-            source.write_text("nome\nBanda - Cancao Azul\nFaixa ausente\n", encoding="utf-8")
+            source.write_text("nome,album\nBanda - Cancao Azul,Para o carro\nBanda - Canção Verde,\nFaixa ausente,Outro álbum\n", encoding="utf-8")
             output = root / "minhas_find.csv"
 
             async def simulate_search(command, log, *, stdout):
@@ -39,18 +39,22 @@ class CommandTests(unittest.TestCase):
                  patch("remessa_musicas.cli.process", simulate_search), \
                  patch("remessa_musicas.cli.check_tools", return_value=True), \
                  patch("remessa_musicas.cli.execute_batch", return_value=True) as download, \
-                 patch("builtins.input", side_effect=["64", "", "Para o carro", ""]):
+                 patch("builtins.input", side_effect=["64", "", ""]) as prompts:
                 self.assertEqual(main(["find", "-f", str(source), "-de", str(root)]), 0)
+            self.assertTrue(all("Nome do álbum" not in call.args[0] for call in prompts.call_args_list))
             with output.open(encoding="utf-8", newline="") as file:
-                found, missing = csv.DictReader(file)
+                found, fallback, missing = csv.DictReader(file)
             self.assertEqual(found["url"], "https://www.youtube.com/watch?v=MoreViews01")
             self.assertEqual(found["album"], "Para o carro")
+            self.assertEqual(fallback["album"], "minhas")
             self.assertEqual(missing["nome"], "Faixa ausente")
+            self.assertEqual(missing["album"], "Outro álbum")
             self.assertEqual(missing["url"], "")
             [(manifest, destination, _)] = download.call_args.args[0]
             self.assertEqual(destination, root)
             self.assertEqual(manifest["config"]["downloads"], 64)
-            self.assertEqual([song["url"] for song in manifest["songs"]], [found["url"]])
+            self.assertEqual([(song["album"], song["url"]) for song in manifest["songs"]],
+                             [("Para o carro", found["url"]), ("minhas", fallback["url"])])
             self.assertEqual(read_song_list(output, allow_invalid_links=True)["songs"][0]["url"], found["url"])
 
     # Confere que a busca avulsa pede o álbum somente se o download for aceito.

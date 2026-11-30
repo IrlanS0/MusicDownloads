@@ -19,7 +19,7 @@ O programa deve ser um orquestrador robusto de ferramentas locais. Nao automatiz
   - `music add` / `musics add`: coleta album e URL e consulta os metadados da faixa pelo yt-dlp.
   - `music rm` / `musics rm`: pergunta album e nome para remover audio; `rm -f [arquivo]` aceita CSV/TXT/YAML com URLs opcionais. Mostrar arquivos e confirmar antes de excluir (ou usar -y); nao seguir links simbolicos, nao excluir pastas/logs/outros tipos de arquivo. Flags de concorrencia aceitas por compatibilidade, sem efeito na exclusao sequencial.
   - `music add -f <arquivo>`: importa faixas agrupadas por album. O nome e opcional em CSV, TXT e YAML e serve como reserva se a consulta nao fornecer titulo. `-f` sem argumento pergunta o caminho.
-  - `musics find`: busca uma faixa por nome via yt-dlp e oferece baixar. Com `-f <arquivo>`, le nomes em TXT/CSV e grava `<nome>_find.csv` ao lado da lista, preservando a ordem e sinalizando buscas sem link. Escolher o resultado compativel mais visto entre ate 15 candidatos. Enter confirma o download e o album e solicitado apos aceitar.
+  - `musics find`: busca por nome via yt-dlp e oferece baixar. Com `-f <arquivo>`, le TXT/CSV e grava `<nome>_find.csv` ao lado da lista, preservando a ordem e sinalizando buscas sem link. Usar o album de cada linha do CSV ou o nome da lista sem extensao. A busca avulsa solicita o album apos confirmar o download. Escolher o resultado compativel mais visto entre ate 15 candidatos. Enter confirma.
   - `musics -dg` / `musics --diagnose`
   - `musics -v <remessa.yaml>` / `musics --validate <remessa.yaml>`
   - `music add -f <remessa.yaml>` / `musics add --file <remessa.yaml>`
