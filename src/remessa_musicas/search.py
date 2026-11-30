@@ -45,14 +45,14 @@ def search_words(value):
     return " ".join(re.findall(r"[^\W_]+", text))
 
 
-# Seleciona apenas resultados compatíveis e privilegia o maior número de visualizações.
-def best_video(query, entries):
+# Ordena resultados compatíveis pela quantidade de visualizações para escolha automática ou manual.
+def ranked_videos(query, entries):
     terms = re.split(r"\s+[-–—]\s+", query, maxsplit=1)
     title = search_words(terms[-1])
     artist = search_words(terms[0]) if len(terms) == 2 else ""
     if not title:
-        return None
-    matches = []
+        return []
+    matches = {}
     for entry in entries:
         if not isinstance(entry, dict):
             continue
@@ -69,6 +69,12 @@ def best_video(query, entries):
         if artist and not any(f" {artist} " in f" {search_words(candidate)} " for candidate in (video_title, credits)):
             continue
         views = entry.get("view_count")
-        matches.append({"url": f"https://www.youtube.com/watch?v={video_id}", "titulo_encontrado": video_title,
-                        "visualizacoes": views if type(views) is int and views >= 0 else None})
-    return max(matches, key=lambda match: match["visualizacoes"] if match["visualizacoes"] is not None else -1, default=None)
+        if video_id not in matches:
+            matches[video_id] = {
+                "url": f"https://www.youtube.com/watch?v={video_id}",
+                "titulo_encontrado": video_title,
+                "visualizacoes": views if type(views) is int and views >= 0 else None,
+                "channel": entry.get("channel") or entry.get("uploader"),
+                "duration": entry.get("duration"),
+            }
+    return sorted(matches.values(), key=lambda match: match["visualizacoes"] if match["visualizacoes"] is not None else -1, reverse=True)
