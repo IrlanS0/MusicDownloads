@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 import yaml
 
 from .metadata import indexed_name, track_names
-from .search import best_video, read_search_names
+from .search import best_video, read_search_tracks
 
 
 FORMATS = {"mp3", "m4a", "opus", "original"}
@@ -1085,14 +1085,14 @@ async def search_songs(names, log, concurrency):
 
 
 # Salva todas as buscas em um CSV que também pode ser passado ao comando add.
-def write_search_results(path, album, rows):
+def write_search_results(path, rows):
     output = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False)
     temporary = Path(output.name)
     try:
         with output:
             writer = csv.DictWriter(output, fieldnames=["album", "nome", "url", "consulta", "titulo_encontrado", "visualizacoes", "status"])
             writer.writeheader()
-            writer.writerows({"album": album, **row, "consulta": row["nome"], "nome": clean_search_name(row["nome"])} for row in rows)
+            writer.writerows({**row, "consulta": row["nome"], "nome": clean_search_name(row["nome"])} for row in rows)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -1102,7 +1102,6 @@ def write_search_results(path, album, rows):
 def find_songs(argv):
     args = build_add_parser("find").parse_args(argv)
     output = None
-    album = None
     if args.file is None:
         name = input("Nome da música (ou Artista - Música): ").strip()
         if not name:
@@ -1114,12 +1113,11 @@ def find_songs(argv):
         if not filename:
             raise ValueError("informe o caminho do arquivo")
         path = Path(filename).expanduser()
-        names = read_search_names(path)
+        tracks = read_search_tracks(path)
         output = path.with_name(f"{path.stem}_find.csv")
-        try:
-            album = safe_name(path.stem)
-        except ValueError:
-            album = "Busca"
+        default_album = safe_name(path.stem.lstrip(".") or "Busca")
+        names = [name for name, _ in tracks]
+        albums = [safe_name(album) if album else default_album for _, album in tracks]
         logs = logs_for_file(output)
     if not shutil.which("yt-dlp"):
         raise ValueError("yt-dlp não encontrado. Consulte 'musics -dg'.")
@@ -1132,7 +1130,8 @@ def find_songs(argv):
     print(f"Buscando {len(names)} faixa(s) no YouTube, até {min(search_limit, len(names))} por vez...", flush=True)
     rows = asyncio.run(search_songs(names, logs / "busca.log", search_limit))
     if output is not None:
-        write_search_results(output, album, rows)
+        rows = [{**row, "album": album} for row, album in zip(rows, albums, strict=True)]
+        write_search_results(output, rows)
         print(f"Resultado da busca: {output}")
     found = [row for row in rows if row["url"]]
     if not found:
@@ -1148,12 +1147,10 @@ def find_songs(argv):
             return 0
     if output is None:
         album = safe_name(input("Nome do álbum: ").strip())
-    elif not args.yes:
-        album = safe_name(input(f"Nome do álbum (Enter para usar {album}): ").strip() or album)
-        write_search_results(output, album, rows)
+        found = [{**row, "album": album} for row in found]
     if not check_tools():
         return 1
-    manifest = manifest_from_rows([(album, clean_search_name(row["nome"]), row["url"]) for row in found])
+    manifest = manifest_from_rows([(row["album"], clean_search_name(row["nome"]), row["url"]) for row in found])
     manifest["_auto_names"] = True
     destination = args.destination.expanduser() if args.destination else music_directory()
     if output is None:
