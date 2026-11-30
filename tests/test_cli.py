@@ -17,6 +17,43 @@ from remessa_musicas.cli import DownloadTimeout, assign_indexes, attach_cover, b
 
 
 class CommandTests(unittest.TestCase):
+    # Confere que a escolha manual vai para o CSV e para a fila, e que pular exclui a faixa da importação.
+    def test_find_review_chooses_alternative_and_skips_track(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "escolhas.txt"
+            source.write_text("Canção\nOutra faixa\n", encoding="utf-8")
+
+            async def simulate_search(command, log, *, stdout):
+                name = command[-1].split(":", 1)[1]
+                entries = [
+                    {"id": "MoreViews01", "title": f"{name} (Ao vivo)", "view_count": 1000},
+                    {"id": "StudioVer01", "title": f"{name} (Estúdio)", "channel": "Banda", "duration": 192, "view_count": 200},
+                ]
+                stdout.write(json.dumps({"entries": entries}).encode())
+
+            with patch("pathlib.Path.cwd", return_value=root), patch("sys.stdin.isatty", return_value=False), \
+                 patch("remessa_musicas.cli.shutil.which", return_value="/usr/bin/yt-dlp"), \
+                 patch("remessa_musicas.cli.process", simulate_search), \
+                 patch("remessa_musicas.cli.check_tools", return_value=True), \
+                 patch("remessa_musicas.cli.execute_batch", return_value=True) as download, \
+                 patch("sys.stdout", new_callable=io.StringIO) as output, \
+                 patch("builtins.input", side_effect=["9", "2", "0", ""]):
+                self.assertEqual(main(["find", "--review", "-f", str(source), "-de", str(root)]), 0)
+
+            video = "https://www.youtube.com/watch?v=StudioVer01"
+            self.assertIn(video, output.getvalue())
+            self.assertIn("3:12", output.getvalue())
+            self.assertIn("Digite um número entre 0 e 2.", output.getvalue())
+            result = root / "escolhas_find.csv"
+            with result.open(encoding="utf-8", newline="") as file:
+                chosen, skipped = csv.DictReader(file)
+            self.assertEqual((chosen["url"], chosen["titulo_encontrado"]), (video, "Canção (Estúdio)"))
+            self.assertEqual((skipped["url"], skipped["status"]), ("", "pulada"))
+            [(manifest, _, _)] = download.call_args.args[0]
+            self.assertEqual([song["url"] for song in manifest["songs"]], [video])
+            self.assertEqual([song["url"] for song in read_song_list(result)["songs"]], [video])
+
     # Verifica o ranking e o uso dos álbuns do CSV sem solicitá-los no terminal.
     def test_find_batch_writes_csv_and_downloads_found_tracks(self):
         with tempfile.TemporaryDirectory() as temp:

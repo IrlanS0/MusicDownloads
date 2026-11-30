@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 import yaml
 
 from .metadata import indexed_name, track_names
-from .search import best_video, read_search_tracks
+from .search import ranked_videos, read_search_tracks
 
 
 FORMATS = {"mp3", "m4a", "opus", "original"}
@@ -259,10 +259,14 @@ def read_song_list(path: Path, *, allow_invalid_links=False):
             fields = {field.strip().casefold(): field for field in reader.fieldnames or []}
             if not {"album", "url"} <= fields.keys():
                 raise ValueError("CSV: o cabeçalho deve conter album e url; nome é opcional")
+            has_review_status = "consulta" in fields and "status" in fields
             for line, row in enumerate(reader, 2):
                 if None in row or row[fields["album"]] is None or (row[fields["url"]] is None and not allow_invalid_links):
                     raise ValueError(f"CSV, linha {line}: esperado álbum e URL")
-                rows.append((row[fields["album"]], row.get(fields.get("nome")) or "", row[fields["url"]] or ""))
+                url = row[fields["url"]] or ""
+                if has_review_status and row[fields["status"]] == "pulada" and not url.strip():
+                    continue
+                rows.append((row[fields["album"]], row.get(fields.get("nome")) or "", url))
         elif path.suffix.casefold() == ".txt":
             for line, content in enumerate(source, 1):
                 content = content.strip()
@@ -1009,7 +1013,10 @@ def build_add_parser(command="add"):
                               else "lê músicas de um arquivo CSV, TXT ou YAML; sem arquivo, pergunta o caminho"))
     parser.add_argument("-de", "--destination", type=Path, metavar="PASTA",
                         help="substitui a pasta de músicas padrão")
-    parser.add_argument("-y", "--yes", action="store_true", help="confirma a operação sem perguntar")
+    confirmation = parser.add_mutually_exclusive_group() if command == "find" else parser
+    confirmation.add_argument("-y", "--yes", action="store_true", help="confirma a operação sem perguntar")
+    if command == "find":
+        confirmation.add_argument("--review", action="store_true", help="permite conferir e escolher a versão de cada faixa")
     downloads_help = {"rm": "ignorado na remoção, que é sequencial",
                       "find": "define buscas e downloads simultâneos",
                       "add": "define downloads simultâneos"}
@@ -1056,7 +1063,7 @@ def read_input_file(path):
 
 
 # Consulta títulos em paralelo, preservando a ordem da lista no resultado.
-async def search_songs(names, log, concurrency):
+async def search_songs(names, log, concurrency, *, review=False):
     limit = asyncio.Semaphore(concurrency)
 
     async def search_one(name):
@@ -1071,17 +1078,62 @@ async def search_songs(names, log, concurrency):
                     payload = json.load(output)
                 if not isinstance(payload, dict) or not isinstance(payload.get("entries"), list):
                     raise ValueError("formato inesperado na resposta do yt-dlp")
-                match = best_video(name, payload["entries"])
+                matches = ranked_videos(name, payload["entries"])
             except (OSError, ValueError, RuntimeError) as exc:
                 log_message(f"[{name}] falha na busca: {exc}", file=sys.stderr)
                 return {**row, "status": "erro na busca"}
-        if match:
+        if matches and review:
+            return {**row, "_matches": matches}
+        if matches:
+            match = matches[0]
             log_message(f"[{name}] {match['titulo_encontrado']} — {match['url']}")
-            return {**row, **match, "status": "encontrada"}
+            return selected_video(row, match)
         log_message(f"[{name}] nenhuma correspondência encontrada")
         return row
 
     return await asyncio.gather(*(search_one(name) for name in names))
+
+
+# Mantém apenas os campos exportáveis da opção escolhida.
+def selected_video(row, match):
+    fields = {field: match[field] for field in ("url", "titulo_encontrado", "visualizacoes")}
+    return {**row, **fields, "status": "encontrada"}
+
+
+# Permite ouvir a versão pelo link e escolher antes de gravar o CSV ou baixar.
+def review_search_results(rows):
+    for index, row in enumerate(rows):
+        matches = row.pop("_matches", [])
+        if not matches:
+            continue
+        print(f"\nVersões de {row['nome']!r}")
+        for number, match in enumerate(matches, 1):
+            details = []
+            if match["channel"]:
+                details.append(str(match["channel"]))
+            duration = match["duration"]
+            if isinstance(duration, (int, float)) and 0 < duration < float("inf"):
+                minutes, seconds = divmod(int(duration), 60)
+                details.append(f"{minutes}:{seconds:02d}")
+            if match["visualizacoes"] is not None:
+                details.append(f"{match['visualizacoes']} visualizações")
+            print(f"  {number}. {match['titulo_encontrado'] or '(sem título)'}")
+            if details:
+                print(f"     {' · '.join(details)}")
+            print(f"     {match['url']}")
+        while True:
+            answer = input("Qual versão? [Enter = 1, 0 = pular]: ").strip()
+            try:
+                choice = int(answer or "1")
+            except ValueError:
+                choice = -1
+            if choice == 0:
+                row["status"] = "pulada"
+                break
+            if 1 <= choice <= len(matches):
+                rows[index] = selected_video(row, matches[choice - 1])
+                break
+            print(f"Digite um número entre 0 e {len(matches)}.")
 
 
 # Salva todas as buscas em um CSV que também pode ser passado ao comando add.
@@ -1128,14 +1180,16 @@ def find_songs(argv):
         args.downloads = search_limit
     logs.mkdir(parents=True, exist_ok=True)
     print(f"Buscando {len(names)} faixa(s) no YouTube, até {min(search_limit, len(names))} por vez...", flush=True)
-    rows = asyncio.run(search_songs(names, logs / "busca.log", search_limit))
+    rows = asyncio.run(search_songs(names, logs / "busca.log", search_limit, review=args.review))
+    if args.review:
+        review_search_results(rows)
     if output is not None:
         rows = [{**row, "album": album} for row, album in zip(rows, albums, strict=True)]
         write_search_results(output, rows)
         print(f"Resultado da busca: {output}")
     found = [row for row in rows if row["url"]]
     if not found:
-        return 1
+        return 0 if any(row["status"] == "pulada" for row in rows) else 1
     if not args.yes:
         try:
             answer = input(f"Baixar {len(found)} faixa(s) encontrada(s)? [S/n] ").strip().casefold()
