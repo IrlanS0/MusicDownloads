@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from remessa_musicas.cli import DownloadTimeout, assign_indexes, attach_cover, build_parser, build_add_parser, execute, loading_indicator, loading_line, main, music_directory, process, prune_sessions, read_manifest, read_song_list, retry_entry, run_song, manifest_from_rows, choose_concurrency
+from remessa_musicas.cli import DownloadTimeout, assign_indexes, attach_cover, build_parser, build_add_parser, execute, loading_indicator, loading_line, main, music_directory, process, prune_sessions, read_manifest, read_song_list, retry_entry, run_song, manifest_from_rows, choose_concurrency, song_key
 
 
 class CommandTests(unittest.TestCase):
@@ -195,6 +195,46 @@ class CommandTests(unittest.TestCase):
                 with patch("builtins.input", side_effect=[album, "Faixa"]), patch("sys.stderr", new_callable=io.StringIO):
                     self.assertEqual(main(["rm", "-de", str(base), "-y"]), 2)
             self.assertTrue((outside / "Faixa.mp3").exists())
+
+    # Exercita histórico antigo, equivalência de links e seleção de versões.
+    def test_remove_list_resolves_downloaded_names_without_deleting_other_versions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = root / "audio"
+            album = base / "Álbum"
+            album.mkdir(parents=True)
+            source = root / "lista_find.csv"
+            url = "https://youtu.be/MoreViews01"
+            source.write_text(
+                "album,nome,url,titulo_encontrado\n"
+                f"Álbum,Consulta original,{url},\n"
+                "Álbum,Canção,,Banda - Canção (Ao vivo) [Clipe Oficial]\n"
+                "Álbum,Faixa ambígua,,\n"
+                "Álbum,,https://www.youtube.com/watch?v=StudioVer01,\n",
+                encoding="utf-8",
+            )
+            selected = ("3 - Título corrigido - Banda.mp3", "5 - Canção (Ao vivo) - Banda.mp3",
+                        "8 - Outro título - Banda.mp3")
+            kept = ("6 - Canção - Banda.mp3", "9 - Faixa ambígua - Banda.mp3",
+                    "10 - Faixa ambígua - Outra banda.mp3")
+            for name in (*selected, *kept):
+                (album / name).write_bytes(b"mp3")
+            logs = root / "downloads" / "lote"
+            logs.mkdir(parents=True)
+            report = {
+                song_key("Álbum", "Consulta original", url): {
+                    "album": "Álbum", "status": "concluido", "file": selected[0],
+                },
+                "new": {
+                    "album": "Álbum", "status": "concluido", "file": selected[2],
+                    "destination": str(base), "source_url": "https://youtu.be/StudioVer01",
+                },
+            }
+            (logs / "resultado.json").write_text(json.dumps(report), encoding="utf-8")
+            with patch("pathlib.Path.cwd", return_value=root), patch("sys.stderr", new_callable=io.StringIO) as err:
+                self.assertEqual(main(["rm", "-f", str(source), "-de", str(base), "-y"]), 0)
+            self.assertEqual({file.name for file in album.iterdir()}, set(kept))
+            self.assertIn("mais de uma faixa", err.getvalue())
 
     # Rejeita as flags substituídas sem iniciar qualquer operação.
     def test_removed_flags_are_rejected(self):
