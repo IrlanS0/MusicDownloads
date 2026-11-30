@@ -178,9 +178,9 @@ music rm -f lista.txt -de ./audio # escolhe a pasta base
 music rm -f remessa.yaml -y       # mostra o plano e exclui sem perguntar
 ```
 
-`musics rm` também funciona. O programa mostra os caminhos encontrados e pede confirmação antes de excluir definitivamente. Remove somente arquivos de áudio com o nome solicitado na pasta do álbum; não apaga pastas, logs ou arquivos de outros tipos. Um nome pode corresponder a vários formatos: todos aparecem na confirmação. Faixas não encontradas geram um aviso, e itens repetidos só são removidos uma vez. Links simbólicos não são seguidos.
+`musics rm` também funciona. O programa mostra os caminhos encontrados e pede confirmação antes de excluir definitivamente. Se o nome mudou durante o download, execute a remoção no mesmo diretório da execução original para aproveitar o histórico em `downloads/`. O programa também usa o título encontrado pelo `find` e reconhece nomes com número e artista no formato `12 - Música - Artista.mp3`. Se a busca por nome deixar dúvida entre faixas diferentes, o programa avisa e pede que você use o link original ou o nome completo. A remoção é restrita a arquivos de áudio na pasta do álbum e ignora links simbólicos.
 
-É possível reutilizar as listas de `add`. Na remoção, a URL é opcional: CSV precisa das colunas `album,nome`; TXT usa `álbum | nome`; YAML usa `albuns`, `nome` e `musicas`, sem precisar de `url`. As flags de concorrência de `add` são aceitas por `rm` por compatibilidade, mas a exclusão é sequencial. A remoção não exige yt-dlp ou FFmpeg.
+É possível reutilizar as listas de `add` e os CSV gerados por `find`. No CSV, informe o `album` e pelo menos uma coluna `nome` ou `url`. No TXT, use `álbum | nome`, `álbum | URL` ou `álbum | nome | URL`. No YAML, cada faixa em `musicas` pode ter `nome`, `url` ou os dois. As flags de concorrência de `add` são aceitas por `rm` por compatibilidade, mas a exclusão é sequencial. A remoção não exige yt-dlp ou FFmpeg.
 
 **Mudança de comandos:** `-dir`/`--directory` foram substituídas por `-f`/`--file`. `-d`/`--download` foram removidas; use `music add -f arquivo.yaml` para baixar remessas, incluindo YAML. Na retomada, use `musics -r -f [ARQUIVO]`.
 
