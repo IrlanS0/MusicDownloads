@@ -14,6 +14,17 @@ _FEAT_GROUP = re.compile(rf"\s*[\[(]\s*{_FEATURE}\s+([^\])]+)[\])]", re.I)
 _FEAT_TAIL = re.compile(rf"(?:^|\s+){_FEATURE}\s+(.+)$", re.I)
 _VERSION_GROUP = re.compile(rf"\s*[\[(]\s*((?:{_VERSION})\b[^\])]*)[\])]", re.I)
 _SEPARATOR = re.compile(r"\s+[-–—|]\s+")
+_AUDIO_EXTENSION = re.compile(r"\.(?:mp3|m4a|flac|ogg|opus|wav|webm)$", re.I)
+
+
+# Separa as informações musicais dos detalhes de um nome de arquivo copiado.
+def search_basename(value):
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+        value = value[1:-1].strip()
+    had_extension = bool(_AUDIO_EXTENSION.search(value))
+    value = _AUDIO_EXTENSION.sub("", value)
+    return re.sub(r"^\d+\s+[-–—]\s+", "", value), had_extension
 
 
 # Limpa marcadores promocionais e espaços, preservando os qualificadores de versão.
@@ -43,26 +54,39 @@ def split_feature(value):
     return value[:tail.start()].rstrip() + remainder, feature
 
 
-# Prefere os dados musicais e interpreta títulos no formato Artista - Música.
+# Usa os créditos para identificar o artista em qualquer lado do título do vídeo.
 def track_names(info, fallback):
     video = clean_title(info.get("title"))
     artists = info.get("artists")
     artist = ", ".join(artist.strip() for artist in artists if isinstance(artist, str) and artist.strip()) if isinstance(artists, list) else ""
     artist = artist or clean_title(info.get("artist"))
+    fallback_title, copied_filename = search_basename(fallback or "")
+    fallback_artist = ""
+    if copied_filename:
+        fallback_parts = _SEPARATOR.split(fallback_title)
+        if len(fallback_parts) > 1:
+            fallback_title = " - ".join(fallback_parts[:-1])
+            fallback_artist = clean_title(fallback_parts[-1])
+    else:
+        fallback_title = fallback
     inferred = video
+    prefix_feature = ""
     parts = _SEPARATOR.split(video, maxsplit=1)
     if len(parts) == 2:
-        prefix, _ = split_feature(parts[0])
-        if not artist or artist.casefold().startswith(prefix.casefold()):
+        prefix, first_feature = split_feature(parts[0])
+        suffix, last_feature = split_feature(parts[1])
+        channel = re.sub(r"\s+-\s+Topic$", "", clean_title(info.get("channel")), flags=re.I)
+        credited = (artist or fallback_artist or channel).casefold()
+        if credited and suffix.casefold() == credited and prefix.casefold() != credited:
+            artist = artist or suffix
+            inferred = parts[0]
+            prefix_feature = last_feature
+        elif not artist or artist.casefold().startswith(prefix.casefold()):
             artist = artist or prefix
             inferred = parts[1]
-            _, prefix_feature = split_feature(parts[0])
-        else:
-            prefix_feature = ""
-    else:
-        prefix_feature = ""
-    title = clean_title(info.get("track")) or inferred or clean_title(fallback)
-    artist, artist_feature = split_feature(artist)
+            prefix_feature = first_feature
+    title = clean_title(info.get("track")) or inferred or clean_title(fallback_title)
+    artist, artist_feature = split_feature(artist or fallback_artist)
     title, title_feature = split_feature(title)
     _, video_feature = split_feature(inferred)
     # Um campo track estruturado pode omitir a versão indicada no vídeo.

@@ -14,9 +14,44 @@ import unittest
 from unittest.mock import patch
 
 from remessa_musicas.cli import DownloadTimeout, assign_indexes, attach_cover, build_parser, build_add_parser, execute, loading_indicator, loading_line, main, music_directory, process, prune_sessions, read_manifest, read_song_list, retry_entry, run_song, manifest_from_rows, choose_concurrency, song_key
+from remessa_musicas.metadata import track_names
 
 
 class CommandTests(unittest.TestCase):
+    # Importa nome de arquivo com número e vírgulas e envia só o título e o artista à busca.
+    def test_find_accepts_copied_filenames_in_list_order(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "lista.csv"
+            source.write_text("nome\n'2 - Galos, noites e quintais - Belchior.mp3'\n"
+                              "'3 - Na hora do almoço (Áudio Oficial) - Belchior.mp3'\n", encoding="utf-8")
+            expected = {
+                "Galos, noites e quintais - Belchior": ("Galos, noites e quintais", "Galos000001"),
+                "Na hora do almoço - Belchior": ("Na hora do almoço", "Almoco00001"),
+            }
+            queries = []
+
+            async def simulate_search(command, log, *, stdout):
+                query = command[-1].split(":", 1)[1]
+                queries.append(query)
+                title, video_id = expected[query]
+                entries = [{"id": video_id, "title": title, "channel": "Belchior - Topic"}]
+                stdout.write(json.dumps({"entries": entries}).encode())
+
+            with patch("pathlib.Path.cwd", return_value=root), \
+                 patch("remessa_musicas.cli.shutil.which", return_value="/usr/bin/yt-dlp"), \
+                 patch("remessa_musicas.cli.process", simulate_search), \
+                 patch("builtins.input", return_value="n"):
+                self.assertEqual(main(["find", "-f", str(source), "-dl", "1"]), 0)
+            self.assertEqual(queries, list(expected))
+            with (root / "lista_find.csv").open(encoding="utf-8", newline="") as file:
+                rows = list(csv.DictReader(file))
+            self.assertEqual([row["titulo_encontrado"] for row in rows], [title for title, _ in expected.values()])
+            self.assertEqual(track_names({"title": "Galos, noites e quintais - Belchior", "channel": "Belchior - Topic"}, ""),
+                             ("Galos, noites e quintais", "Belchior"))
+            self.assertEqual(track_names({}, "'3 - Na hora do almoço (Áudio Oficial) - Belchior.mp3'"),
+                             ("Na hora do almoço", "Belchior"))
+
     # Confere que a escolha manual vai para o CSV e para a fila, e que pular exclui a faixa da importação.
     def test_find_review_chooses_alternative_and_skips_track(self):
         with tempfile.TemporaryDirectory() as temp:

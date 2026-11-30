@@ -4,6 +4,17 @@ import csv
 import re
 import unicodedata
 
+from .metadata import clean_title, search_basename
+
+
+# Recupera nomes copiados do terminal, que pode cercá-los com aspas simples.
+def single_name_cell(row):
+    if len(row) == 1:
+        return row[0]
+    if row[0].startswith("'") and row[-1].endswith("'"):
+        return ", ".join(row)
+    return None
+
 
 # Lê os nomes e os álbuns opcionais das faixas a pesquisar.
 def read_search_tracks(path):
@@ -17,15 +28,17 @@ def read_search_tracks(path):
             if not rows:
                 raise ValueError("o arquivo de busca está vazio")
             header = [cell.casefold().replace("álbum", "album") for cell in rows[0]]
-            if "nome" in header:
+            if header == ["nome"]:
+                tracks = [(", ".join(row), "") for row in rows[1:]]
+            elif "nome" in header:
                 name_column = header.index("nome")
                 album_column = header.index("album") if "album" in header else None
                 tracks = [
                     (row[name_column], row[album_column] if album_column is not None and album_column < len(row) else "")
                     for row in rows[1:] if name_column < len(row)
                 ]
-            elif all(len(row) == 1 for row in rows):
-                tracks = [(row[0], "") for row in rows]
+            elif all(single_name_cell(row) is not None for row in rows):
+                tracks = [(single_name_cell(row), "") for row in rows]
             else:
                 raise ValueError("use uma coluna com os títulos ou informe o cabeçalho nome no CSV")
         else:
@@ -45,13 +58,24 @@ def search_words(value):
     return " ".join(re.findall(r"[^\W_]+", text))
 
 
+# Retira prefixos e extensões de arquivos copiados para usar somente a informação musical.
+def clean_search_query(query):
+    query, _ = search_basename(query)
+    terms = re.split(r"\s+[-–—]\s+", query, maxsplit=1)
+    return " - ".join(term for part in terms if (term := clean_title(part)))
+
+
+# Compara uma palavra ou expressão completa, incluindo títulos com mais de uma palavra.
+def contains_phrase(text, phrase):
+    return bool(phrase) and f" {phrase} " in f" {text} "
+
+
 # Ordena resultados compatíveis pela quantidade de visualizações para escolha automática ou manual.
 def ranked_videos(query, entries):
-    terms = re.split(r"\s+[-–—]\s+", query, maxsplit=1)
-    title = search_words(terms[-1])
-    artist = search_words(terms[0]) if len(terms) == 2 else ""
-    if not title:
+    terms = [search_words(term) for term in re.split(r"\s+[-–—]\s+", clean_search_query(query), maxsplit=1)]
+    if not terms[-1]:
         return []
+    pairs = [(terms[0], "")] if len(terms) == 1 else [(terms[1], terms[0]), (terms[0], terms[1])]
     matches = {}
     for entry in entries:
         if not isinstance(entry, dict):
@@ -62,11 +86,14 @@ def ranked_videos(query, entries):
         if entry.get("live_status") in {"is_live", "is_upcoming"}:
             continue
         video_title = entry.get("title") or ""
-        track = entry.get("track") or ""
-        if not any(f" {title} " in f" {search_words(candidate)} " for candidate in (video_title, track)):
-            continue
+        title_words = search_words(video_title)
+        track = search_words(entry.get("track"))
         credits = " ".join(search_words(entry.get(key)) for key in ("artist", "channel", "uploader"))
-        if artist and not any(f" {artist} " in f" {search_words(candidate)} " for candidate in (video_title, credits)):
+        if not any(
+            (contains_phrase(title_words, title) or contains_phrase(track, title))
+            and (not artist or contains_phrase(title_words, artist) or contains_phrase(credits, artist))
+            for title, artist in pairs
+        ):
             continue
         views = entry.get("view_count")
         if video_id not in matches:
