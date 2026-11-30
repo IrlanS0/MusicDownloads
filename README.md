@@ -97,6 +97,8 @@ No TXT, escreva um nome por linha. No CSV, use uma coluna com os nomes, com ou s
 
 O modo por arquivo gera `<nome>_find.csv` na mesma pasta do original. O CSV registra a consulta, o link, o título encontrado, as visualizações e o status. Faixas sem resultado ficam com a URL em branco. Você pode revisar esse arquivo e reaproveitá-lo com `musics add -f <nome>_find.csv`. Reexecutar a busca para a mesma lista atualiza o CSV gerado.
 
+O `find` também aceita `Música - Artista` e nomes copiados de arquivos como `12 - Música - Artista.mp3`. Na busca, o número e a extensão são ignorados. A lista de resultados mantém a ordem de entrada.
+
 Quando há resultados, `find` pergunta se você quer baixá-los. Enter confirma e `n` encerra após a busca. Com `-f`, o álbum vem da lista e já aparece no CSV gerado. A busca avulsa pede o álbum após a confirmação. Apenas os resultados encontrados são baixados.
 
 Para escolher a versão manualmente, use `musics find --review` ou `musics find -f lista.csv --review`. O terminal lista as opções com título, link e, quando disponíveis, canal, duração e visualizações. Abra os links no navegador para ouvir as versões. Digite o número da que você quer, pressione Enter para selecionar a primeira ou digite `0` para pular a faixa. No modo por arquivo, o CSV salva o link escolhido e marca as faixas puladas. A confirmação de download vem depois da revisão.

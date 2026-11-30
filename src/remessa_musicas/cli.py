@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 import yaml
 
 from .metadata import clean_title, indexed_name, track_names
-from .search import ranked_videos, read_search_tracks, search_words
+from .search import clean_search_query, ranked_videos, read_search_tracks, search_words
 
 
 FORMATS = {"mp3", "m4a", "opus", "original"}
@@ -1071,11 +1071,15 @@ async def search_songs(names, log, concurrency, *, review=False):
     async def search_one(name):
         row = {"nome": name, "url": "", "titulo_encontrado": "", "visualizacoes": "",
                "status": "não encontrada"}
+        query = clean_search_query(name)
+        if not search_words(query):
+            log_message(f"[{name}] informe o título da música")
+            return row
         async with limit:
             try:
                 with tempfile.TemporaryFile() as output:
                     await process(["yt-dlp", "--ignore-config", "--flat-playlist", "--dump-single-json",
-                                   f"ytsearch{SEARCH_LIMIT}:{name}"], log, stdout=output)
+                                   f"ytsearch{SEARCH_LIMIT}:{query}"], log, stdout=output)
                     output.seek(0)
                     payload = json.load(output)
                 if not isinstance(payload, dict) or not isinstance(payload.get("entries"), list):
