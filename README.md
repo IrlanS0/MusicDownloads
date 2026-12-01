@@ -2,6 +2,54 @@
 
 Aplicativo de terminal para organizar remessas de áudio de conteúdo que você pode baixar. Uma URL acessível não garante autorização de uso ou sucesso do download. Respeite os direitos do titular e os termos da plataforma.
 
+[Comandos e flags](#comandos-e-flags) · [Instalação](#instalação-ubuntulinux) · [Formatos de entrada](#uso) · [Concorrência na prática](#concorrência-na-prática) · [Roteiro de estudo](#roteiro-de-estudo)
+
+## Comandos e flags
+
+| Quero… | Comando | O que acontece |
+| --- | --- | --- |
+| Verificar a instalação | `musics -dg` | Verifica yt-dlp, FFmpeg e FFprobe. |
+| Validar uma remessa | `musics -v remessa.yaml` | Confere a estrutura e as entradas do YAML. |
+| Baixar por link | `musics add` | Pede o álbum e o link da faixa. |
+| Baixar uma lista | `musics add -f lista.csv` | Importa CSV, TXT ou YAML. |
+| Buscar pelo título | `musics find` | Pede o nome da faixa e oferece o download. |
+| Buscar uma lista e escolher versões | `musics find -f lista.txt --review` | Permite comparar as versões no navegador e salva as escolhas em `lista_find.csv`. |
+| Retomar a primeira pendência | `musics -r` | Usa a primeira faixa da fila. |
+| Retomar a fila inteira | `musics -r -f` | Retoma as pendências em `downloads/retomada.json`. |
+| Retomar um arquivo específico | `musics -r -f lista.csv` | Aceita CSV, TXT, YAML ou um arquivo de retomada JSON. |
+| Remover faixas | `musics rm` ou `musics rm -f lista.csv` | Mostra os áudios encontrados e pede confirmação. |
+
+| Flag curta | Flag longa | Uso |
+| --- | --- | --- |
+| `-f [ARQUIVO]` | `--file [ARQUIVO]` | Lê uma lista em `add`, `find` ou `rm`. Sem caminho, pergunta pelo arquivo. Em `-r -f`, usa a fila padrão. |
+| `-de PASTA` | `--destination PASTA` | Define a pasta base para baixar, retomar ou remover. |
+| `-dl N` | `--downloads N` | Define quantos downloads podem rodar ao mesmo tempo. No `find`, limita também as buscas. |
+| `-c N` | `--conversions N` | Define quantas conversões podem rodar ao mesmo tempo. |
+| | `--review` | Em `find`, permite escolher a versão de cada faixa. |
+| `-y` | `--yes` | Confirma a operação automaticamente. Use com cuidado em `rm`. Não combina com `--review`. |
+| `-dg` · `-v` · `-r` | `--diagnose` · `--validate` · `--resume` | Formas longas das operações principais. |
+| `-h` | `--help` | Mostra a ajuda geral ou a do subcomando. |
+
+<details>
+<summary>Exemplos para copiar</summary>
+
+```bash
+# Baixar uma lista com concorrência reduzida
+musics add -f lista.csv -dl 3 -c 1
+
+# Buscar e revisar uma lista antes de baixar
+musics find -f lista.txt --review -dl 3
+
+# Retomar pendências usando outro destino
+musics -r -f -de ./audio
+
+# Consultar a ajuda
+musics -h
+musics find -h
+```
+
+</details>
+
 ## Instalação (Ubuntu/Linux)
 
 Requer Python 3.11+, `ffmpeg`/`ffprobe`, `pipx` e, para suporte completo ao YouTube, um runtime JavaScript compatível com `yt-dlp-ejs` (Deno é recomendado pelo projeto yt-dlp). Consulte a [documentação de EJS](https://github.com/yt-dlp/yt-dlp/wiki/EJS) para instalar/configurar o runtime.
@@ -123,11 +171,15 @@ Depois de processar todas as faixas, `musics add` e as operações de retomada m
 
 Se a consulta ao YouTube falhar e a faixa não tiver um nome de reserva, ela fica na fila com o índice reservado. `musics -r` ou `musics -r -f` consulta o link novamente. Se o título ainda faltar, a retomada interativa pede o nome da música. Enter adia a faixa. Com `-y`, ela continua na fila para uma próxima tentativa.
 
+Ao interromper com Ctrl+C, arquivos temporários são descartados. `musics -r ARQUIVO` baixa novamente os itens ainda não concluídos. A publicação do arquivo final ocorre depois da conversão. Atualizações da plataforma, indisponibilidade de vídeos e restrições de acesso podem causar falhas individuais.
+
 ### Adição interativa e importação de listas
 
 Execute `musics add` e informe o nome da pasta (álbum) e o link do YouTube. O yt-dlp consulta o título, o artista e, quando disponível para MP3, a miniatura. O arquivo sai como `1 - Nome da música - Artista.mp3`. Em cada pasta, o programa usa o primeiro número disponível. Uma lista de 59 faixas em uma pasta vazia reserva os números de 1 a 59 na ordem da lista. Uma faixa pendente mantém sua posição quando o link é corrigido, mesmo se for baixada depois das outras. O formato padrão é MP3 a 192 kb/s.
 
 A padronização remove marcadores como “Official Video”, “Clipe Oficial” e “Lyrics” e normaliza espaços. Preserva indicações como “Ao vivo” e “Acústico” e coloca participações junto ao artista. Se não houver artista nos dados nem no título do vídeo, o arquivo usa “Artista desconhecido”. O MP3 recebe as tags e a miniatura como capa quando ela puder ser incorporada.
+
+O formato `original` preserva o contêiner de áudio obtido, como `.webm` ou `.m4a`. Nos demais formatos, a conversão pode perder qualidade. Um bitrate maior não recupera detalhes ausentes da fonte.
 
 Para várias faixas, crie um arquivo CSV UTF-8 com o cabeçalho `album,url`. A coluna opcional `nome` fornece um título de reserva se a consulta não encontrar um. O YAML também aceita itens com apenas `url`.
 
@@ -156,20 +208,6 @@ Os nomes de álbum podem se repetir entre linhas; as faixas serão agrupadas na 
 
 Os áudios são salvos na pasta de músicas do usuário (`Músicas/<álbum>` no Windows em português; no Linux, segue `XDG_MUSIC_DIR`; no macOS, `~/Music`). Use `-de /caminho/para/musicas` ou `--destination` para escolher outra pasta base. Os logs ficam em `downloads/<nome-do-yaml>-<id>/sessoes/` no diretório de onde o comando é executado. O identificador evita misturar remessas com nomes de arquivo iguais em locais diferentes. O programa mantém somente as três sessões mais recentes de logs; as antigas são removidas automaticamente após a execução. O estado `downloads/<nome-do-yaml>-<id>/resultado.json` fica separado dos logs e é preservado para permitir `-r`. Não edite esse arquivo manualmente. A opção `-y`/`--yes` dispensa a pergunta interativa, mas somente use para arquivos cujo conteúdo você conhece.
 
-| Operação | Flag curta | Flag longa |
-| --- | --- | --- |
-| Diagnosticar dependências | `-dg` | `--diagnose` |
-| Validar remessa | `-v ARQUIVO` | `--validate ARQUIVO` |
-| Baixar remessa | `add -f ARQUIVO` | `add --file ARQUIVO` |
-| Retomar uma faixa pendente | `-r` | `--resume` |
-| Retomar uma lista ou fila | `-r -f [ARQUIVO]` | `--resume --file [ARQUIVO]` |
-| Retomar remessa indicada | `-r ARQUIVO` | `--resume ARQUIVO` |
-| Escolher destino | `-de PASTA` | `--destination PASTA` |
-| Confirmar execução | `-y` | `--yes` |
-| Exibir ajuda | `-h` | `--help` |
-
-Escolha uma operação por execução. As formas `-dg` e `-de` distinguem diagnóstico e destino. Exemplo: `music add -f minha-remessa.yaml -de ./audio -y`. Os nomes dos comandos estão em inglês; mensagens e ajuda permanecem em português. As chaves do YAML continuam em português.
-
 ### Remover músicas
 
 ```bash
@@ -192,19 +230,51 @@ As flags aceitam um ou dois hífens e letras maiúsculas ou minúsculas: `--f`, 
 
 Se você escrever `musics --validte lista.yaml`, o programa informa que a flag é desconhecida e sugere `--validate`. Erros de escrita recebem sugestões para você escolher e executar novamente; abreviações parciais e flags curtas combinadas, como `-dy`, não são aceitas. Quando faltar um valor ou houver conflito entre operações, a mensagem explica o problema em português.
 
-Durante o processamento, o terminal exibe um spinner, uma barra de progresso em magenta, músicas processadas/total, sucessos, falhas e tempo decorrido. Os contadores `D` e `C` indicam downloads e conversões ativos; em terminais largos, os rótulos aparecem por extenso e incluem a fila. A porcentagem considera faixas encerradas (sucessos ou falhas), não os bytes baixados. A barra se adapta à largura do terminal e o cursor é restaurado ao concluir ou cancelar. Não requer uma flag adicional. Saídas redirecionadas e `TERM=dumb` usam mensagens simples; `NO_COLOR=1` desativa cores, e terminais sem Unicode recebem caracteres ASCII.
+## Concorrência na prática
 
-No terminal interativo, antes de processar, o programa pergunta quantos downloads e conversões simultâneos você deseja. Enter mantém os valores sugeridos. Você também pode usar `-dl N`/`--downloads N` e `-c N`/`--conversions N`, inclusive no `music add` e na retomada. Com `-y` ou entrada redirecionada, usa as flags ou as configurações salvas sem perguntar. A barra exibe contagem ativa/limite escolhido para cada etapa.
+O programa cria uma tarefa assíncrona por faixa. Enquanto uma aguarda a resposta do YouTube, outra pode baixar e o FFmpeg pode converter uma terceira. O Python coordena as tarefas com `asyncio`. O yt-dlp e o FFmpeg executam em processos separados.
 
-Os valores sugeridos são 5 downloads e 2 conversões. Se houver valores no YAML ou na fila de retomada, o programa sugere esses valores. Você pode escolher qualquer inteiro positivo para cada etapa. Downloads e conversões usam os números escolhidos de forma independente, mesmo que a soma ultrapasse o número de processadores lógicos. O FFmpeg continua com uma thread por etapa de decodificação, codificação e filtros.
-
-Valores altos podem sobrecarregar a CPU, a rede ou o disco. Se notar lentidão, use `-dl 3 -c 2`. Ao buscar vários títulos com `find`, o terminal pede quantas buscas fazer ao mesmo tempo e reaproveita a escolha para os downloads. A flag `-dl` define esse valor diretamente.
-
-```bash
-music add -f lista.csv -dl 3 -c 2
-musics -r -f --downloads 3 --conversions 1
+```mermaid
+flowchart LR
+    A["Faixa pendente"] --> B["Download · -dl"]
+    B --> C["Conversão · -c"]
+    C --> D["Arquivo final e resultado"]
 ```
 
-`original` preserva o contêiner de áudio obtido, como `.webm` ou `.m4a`. Nos demais formatos, a conversão pode perder qualidade e um bitrate maior não recupera detalhes ausentes da fonte.
+Cada etapa tem seu próprio semáforo. Com `-dl 5 -c 2`, até cinco faixas podem ocupar a etapa de download enquanto até duas ocupam a de conversão. Cada faixa aguarda a vaga da próxima etapa antes de avançar. O limite é por tarefa, escolhido pelo usuário. Cada conversão usa opções de uma thread para decodificação, codificação e filtros no FFmpeg. No `find`, as buscas têm sua própria etapa antes dos downloads e usam o valor de `-dl`.
 
-Ao interromper com Ctrl+C, arquivos temporários são descartados; `musics -r ARQUIVO` baixa novamente itens ainda não concluídos. O resultado final de cada item só é publicado após terminar a conversão. Atualizações da plataforma, indisponibilidade de vídeos e restrições de acesso podem causar falhas individuais.
+| Situação | Ponto de partida | O que observar |
+| --- | --- | --- |
+| Medir com uma tarefa por etapa | `-dl 1 -c 1` | Tempo total e sucesso de cada faixa. |
+| Baixar no perfil sugerido | `-dl 5 -c 2` | Sobreposição entre downloads e conversões. |
+| Computador pouco responsivo | `-dl 3 -c 1` | Uso de CPU, fila de conversão e resposta de outros aplicativos. |
+| Buscas ou downloads com falhas | `-dl 2` | Tempo de espera, falhas e novas tentativas nos logs. |
+
+No terminal interativo, Enter aceita os valores sugeridos. A base é **5 downloads e 2 conversões**, ou os valores salvos no YAML ou na fila de retomada. As flags substituem esses valores. Com `-y` ou entrada redirecionada, o programa pula as perguntas de concorrência.
+
+Durante o processamento, a barra mostra `D` e `C`, com as tarefas ativas em cada etapa em relação ao limite escolhido. A porcentagem acompanha faixas encerradas, incluindo sucessos e falhas. Saídas redirecionadas e `TERM=dumb` usam mensagens simples. `NO_COLOR=1` desativa as cores, e terminais sem Unicode recebem caracteres ASCII.
+
+### Roteiro de estudo
+
+| Conceito | Onde observar no projeto | Leitura |
+| --- | --- | --- |
+| Corrotinas e tarefas | `execute` usa `create_task` para iniciar cada faixa e `as_completed` para registrar os resultados conforme terminam. | [Corrotinas e tarefas](https://docs.python.org/3.11/library/asyncio-task.html) |
+| Limites de concorrência | `run_song` espera uma vaga no semáforo de download ou de conversão. `search_songs` limita as buscas da mesma forma. | [Semáforos no asyncio](https://docs.python.org/3.11/library/asyncio-sync.html#semaphore) |
+| Processos externos e cancelamento | `process` aguarda cada subprocesso. Ao cancelar a tarefa ou atingir o prazo, encerra o processo e libera a vaga. | [Subprocessos assíncronos](https://docs.python.org/3.11/library/asyncio-subprocess.html) |
+| Ordem estável com tarefas concorrentes | `assign_indexes` reserva os índices antes da execução. Faixas resolvidas em momentos diferentes preservam a numeração atribuída. | [Código da CLI](src/remessa_musicas/cli.py) |
+
+Com `-dl 1 -c 1`, o download de uma faixa e a conversão de outra ainda podem ocorrer ao mesmo tempo. Use o teste abaixo para observar essa sobreposição com processos simulados, sem rede. Execute na raiz do repositório em um ambiente Python com as dependências do projeto instaladas.
+
+```bash
+PYTHONPATH=src:tests python3 -m unittest \
+  test_cli.ExecutionTests.test_independent_concurrency_limits -v
+```
+
+Para medir uma remessa real, use a mesma lista, o mesmo formato e pastas de destino novas. Compare o tempo total e o número de falhas, observando os contadores e os logs para descobrir em qual etapa as faixas esperam.
+
+```bash
+time musics add -f lista.csv -dl 1 -c 1 -de "$(mktemp -d)" -y
+time musics add -f lista.csv -dl 5 -c 2 -de "$(mktemp -d)" -y
+```
+
+Como exercício, mantenha `-c 1` e varie só `-dl`. Depois, faça o inverso. Se aumentar `-dl` encher a fila de conversão sem reduzir o tempo total, a conversão é uma candidata a gargalo. Se as falhas começarem a subir com `-dl`, confira os logs e compare com uma execução com menos downloads ativos.
