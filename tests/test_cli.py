@@ -94,6 +94,44 @@ class CommandTests(unittest.TestCase):
             self.assertEqual([song["url"] for song in manifest["songs"]], [video])
             self.assertEqual([song["url"] for song in read_song_list(result)["songs"]], [video])
 
+    # Exibe candidatos para cada faixa mesmo quando o título e o artista não passam no filtro automático.
+    def test_find_review_offers_up_to_15_candidates_per_track(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "lista.txt"
+            source.write_text("Artista - Primeira faixa\nBanda - Segunda faixa\n", encoding="utf-8")
+
+            async def simulate_search(command, log, *, stdout):
+                prefix, query = command[-1].split(":", 1)
+                self.assertEqual(prefix, "ytsearch15")
+                label = "A" if query.startswith("Artista") else "B"
+                entries = [
+                    {"id": f"{label}{index:010d}", "title": f"Gravação {label} {index}"}
+                    for index in range(1, 17)
+                ]
+                entries.insert(0, {"id": "LiveVideo01", "title": "Transmissão", "live_status": "is_live"})
+                entries.insert(2, entries[1])
+                stdout.write(json.dumps({"entries": entries}).encode())
+
+            with patch("pathlib.Path.cwd", return_value=root), patch("sys.stdin.isatty", return_value=False), \
+                 patch("remessa_musicas.media.shutil.which", return_value="/usr/bin/yt-dlp"), \
+                 patch("remessa_musicas.media.process", simulate_search), \
+                 patch("sys.stdout", new_callable=io.StringIO) as output, \
+                 patch("builtins.input", side_effect=["15", "15", "n"]):
+                self.assertEqual(main(["find", "-f", str(source), "--review"]), 0)
+
+            lines = output.getvalue()
+            for label in ("A", "B"):
+                self.assertIn(f"15. Gravação {label} 15", lines)
+                self.assertNotIn(f"Gravação {label} 16", lines)
+            self.assertNotIn("Transmissão", lines)
+            with (root / "lista_find.csv").open(encoding="utf-8", newline="") as file:
+                rows = list(csv.DictReader(file))
+            self.assertEqual([row["url"] for row in rows], [
+                "https://www.youtube.com/watch?v=A0000000015",
+                "https://www.youtube.com/watch?v=B0000000015",
+            ])
+
     # Verifica o ranking e o uso dos álbuns do CSV sem solicitá-los no terminal.
     def test_find_batch_writes_csv_and_downloads_found_tracks(self):
         with tempfile.TemporaryDirectory() as temp:

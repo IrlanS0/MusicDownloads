@@ -149,7 +149,7 @@ O `find` também aceita `Música - Artista` e nomes copiados de arquivos como `1
 
 Quando há resultados, `find` pergunta se você quer baixá-los. Enter confirma e `n` encerra após a busca. Com `-f`, o álbum vem da lista e já aparece no CSV gerado. A busca avulsa pede o álbum após a confirmação. Apenas os resultados encontrados são baixados.
 
-Para escolher a versão manualmente, use `musics find --review` ou `musics find -f lista.csv --review`. O terminal lista as opções com título, link e, quando disponíveis, canal, duração e visualizações. Abra os links no navegador para ouvir as versões. Digite o número da que você quer, pressione Enter para selecionar a primeira ou digite `0` para pular a faixa. No modo por arquivo, o CSV salva o link escolhido e marca as faixas puladas. A confirmação de download vem depois da revisão.
+Para escolher a versão manualmente, use `musics find --review` ou `musics find -f lista.csv --review`. O terminal lista até 15 vídeos por faixa. As correspondências por título e artista aparecem primeiro, seguidas pelos demais resultados da busca. Cada opção mostra título, link e, quando disponíveis, canal, duração e visualizações. Abra os links no navegador para ouvir as versões. Digite o número da que você quer, pressione Enter para selecionar a primeira ou digite `0` para pular a faixa. No modo por arquivo, o CSV salva o link escolhido e marca as faixas puladas. A confirmação de download vem depois da revisão.
 
 ### Retomada de falhas e interrupções
 
