@@ -13,8 +13,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from remessa_musicas.cli import build_parser, build_add_parser, execute, main, music_directory, run_song, choose_concurrency
+from remessa_musicas.cli import build_parser, build_add_parser, main, music_directory, choose_concurrency
 from remessa_musicas.manifest import manifest_from_rows, read_manifest, read_song_list, song_key
+from remessa_musicas.pipeline import execute, run_song
 from remessa_musicas.state import assign_indexes, prune_sessions, retry_entry
 from remessa_musicas.media import DownloadTimeout, attach_cover, process
 from remessa_musicas.metadata import track_names
@@ -617,7 +618,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 called.append(song["name"])
                 return {"status": "falhou", "error": "sem conexão", "repair_link": True}
 
-            with patch("remessa_musicas.cli.run_song", fail), patch("sys.stderr", new_callable=io.StringIO) as warnings:
+            with patch("remessa_musicas.pipeline.run_song", fail), patch("sys.stderr", new_callable=io.StringIO) as warnings:
                 self.assertFalse(await execute(manifest, root / "audio", False, root / "logs"))
             self.assertEqual(called, ["Primeira"])
             self.assertIn("link repetido", warnings.getvalue())
@@ -643,7 +644,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                     raise OSError(errno.EXDEV, "Invalid cross-device link")
                 original_replace(source, destination)
 
-            with patch("remessa_musicas.media.process", fake_process), patch("remessa_musicas.cli.os.replace", side_effect=different_volumes):
+            with patch("remessa_musicas.media.process", fake_process), patch("remessa_musicas.pipeline.os.replace", side_effect=different_volumes):
                 result = await run_song(song, manifest, audio, asyncio.Semaphore(1), asyncio.Semaphore(1), logs)
             self.assertEqual(result["status"], "concluido")
             self.assertEqual((audio / "teste" / "musics1.mp3").read_bytes(), b"mp3")
@@ -727,14 +728,14 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 (album_dir / "Faixa.mp3").write_bytes(b"audio")
                 return {"status": "concluido", "album": song["album"], "file": "Faixa.mp3"}
 
-            with patch("remessa_musicas.cli.run_song", fake_run):
+            with patch("remessa_musicas.pipeline.run_song", fake_run):
                 self.assertTrue(await execute(manifest, dest, False))
                 self.assertTrue(await execute(manifest, dest, True))
             self.assertEqual(called, ["um", "dois"])
             self.assertTrue((dest / "resultado.json").is_file())
             self.assertEqual(len(list((dest / "sessoes").iterdir())), 2)
             (dest / "um" / "Faixa.mp3").unlink()
-            with patch("remessa_musicas.cli.run_song", fake_run):
+            with patch("remessa_musicas.pipeline.run_song", fake_run):
                 self.assertTrue(await execute(manifest, dest, True))
             self.assertEqual(called, ["um", "dois", "um"])
 
@@ -751,7 +752,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             async def fail(song, *args):
                 return {"status": "falhou", "error": "sem conexão", "repair_link": True}
 
-            with patch("remessa_musicas.cli.run_song", fail):
+            with patch("remessa_musicas.pipeline.run_song", fail):
                 self.assertFalse(await execute(manifest, root / "audio", False, root / "logs"))
             self.assertEqual(len(json.loads(queue.read_text())["items"]), 2)
 
@@ -762,14 +763,14 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 return {"status": "concluido", "album": song["album"], "file": song["name"] + ".mp3"}
 
             # main executa seu próprio loop; roda em thread para testar o comando real.
-            with patch("remessa_musicas.cli.run_song", succeed), patch("remessa_musicas.media.check_tools", return_value=True), patch("pathlib.Path.cwd", return_value=root):
+            with patch("remessa_musicas.pipeline.run_song", succeed), patch("remessa_musicas.media.check_tools", return_value=True), patch("pathlib.Path.cwd", return_value=root):
                 (root / "downloads").mkdir()
                 default_queue = root / "downloads" / "retomada.json"
                 queue.replace(default_queue)
                 self.assertEqual(await asyncio.to_thread(main, ["-r", "-y"]), 0)
                 remaining = json.loads(default_queue.read_text())["items"]
                 self.assertEqual(len(remaining), 1)
-                with patch("remessa_musicas.cli.run_song", fail), patch("builtins.input", side_effect=["s", "s", "https://example.com/invalido", "https://youtu.be/Replace0001"]), patch("sys.stderr", new_callable=io.StringIO) as warnings:
+                with patch("remessa_musicas.pipeline.run_song", fail), patch("builtins.input", side_effect=["s", "s", "https://example.com/invalido", "https://youtu.be/Replace0001"]), patch("sys.stderr", new_callable=io.StringIO) as warnings:
                     self.assertEqual(await asyncio.to_thread(main, ["-r", "-f"]), 1)
                 edited = json.loads(default_queue.read_text())["items"]
                 self.assertEqual(len(edited), 1)
