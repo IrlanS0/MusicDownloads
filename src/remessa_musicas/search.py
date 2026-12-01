@@ -82,18 +82,19 @@ def contains_phrase(text, phrase):
     return bool(phrase) and f" {phrase} " in f" {text} "
 
 
-# Ordena resultados compatíveis pela quantidade de visualizações para escolha automática ou manual.
-def ranked_videos(query, entries):
+# Prioriza correspondências e inclui outras opções do YouTube na revisão manual.
+def ranked_videos(query, entries, *, review=False):
     terms = [search_words(term) for term in re.split(r"\s+[-–—]\s+", clean_search_query(query), maxsplit=1)]
     if not terms[-1]:
         return []
     pairs = [(terms[0], "")] if len(terms) == 1 else [(terms[1], terms[0]), (terms[0], terms[1])]
-    matches = {}
+    matches, alternatives = [], []
+    seen = set()
     for entry in entries:
         if not isinstance(entry, dict):
             continue
         video_id = entry.get("id")
-        if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+        if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) or video_id in seen:
             continue
         if entry.get("live_status") in {"is_live", "is_upcoming"}:
             continue
@@ -101,22 +102,25 @@ def ranked_videos(query, entries):
         title_words = search_words(video_title)
         track = search_words(entry.get("track"))
         credits = " ".join(search_words(entry.get(key)) for key in ("artist", "channel", "uploader"))
-        if not any(
+        compatible = any(
             (contains_phrase(title_words, title) or contains_phrase(track, title))
             and (not artist or contains_phrase(title_words, artist) or contains_phrase(credits, artist))
             for title, artist in pairs
-        ):
+        )
+        if not compatible and not review:
             continue
+        seen.add(video_id)
         views = entry.get("view_count")
-        if video_id not in matches:
-            matches[video_id] = {
-                "url": f"https://www.youtube.com/watch?v={video_id}",
-                "titulo_encontrado": video_title,
-                "visualizacoes": views if type(views) is int and views >= 0 else None,
-                "channel": entry.get("channel") or entry.get("uploader"),
-                "duration": entry.get("duration"),
-            }
-    return sorted(matches.values(), key=lambda match: match["visualizacoes"] if match["visualizacoes"] is not None else -1, reverse=True)
+        options = matches if compatible else alternatives
+        options.append({
+            "url": f"https://www.youtube.com/watch?v={video_id}",
+            "titulo_encontrado": video_title,
+            "visualizacoes": views if type(views) is int and views >= 0 else None,
+            "channel": entry.get("channel") or entry.get("uploader"),
+            "duration": entry.get("duration"),
+        })
+    matches.sort(key=lambda match: match["visualizacoes"] if match["visualizacoes"] is not None else -1, reverse=True)
+    return (matches + alternatives)[:SEARCH_LIMIT]
 
 
 # Mantém apenas os campos exportáveis da opção escolhida.
@@ -150,7 +154,7 @@ async def search_songs(names, log, concurrency, *, review=False):
                     payload = json.load(output)
                 if not isinstance(payload, dict) or not isinstance(payload.get("entries"), list):
                     raise ValueError("formato inesperado na resposta do yt-dlp")
-                matches = ranked_videos(name, payload["entries"])
+                matches = ranked_videos(name, payload["entries"], review=review)
             except (OSError, ValueError, RuntimeError) as exc:
                 log_message(f"[{name}] falha na busca: {exc}", file=sys.stderr)
                 return {**row, "status": "erro na busca"}
