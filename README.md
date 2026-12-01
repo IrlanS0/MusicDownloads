@@ -110,13 +110,13 @@ Com o clone em `~/Programas/MusicDownloads`, atualize o aplicativo de qualquer d
 musics update
 ```
 
-Se sua instalação ainda não reconhece o comando, execute uma vez:
+Se sua instalação ainda não reconhece o comando, execute uma vez o atalho de compatibilidade na raiz do clone:
 
 ```bash
 bash ~/Programas/MusicDownloads/atualizar.sh
 ```
 
-O comando chama `atualizar.sh`, que executa `git pull --ff-only` na branch configurada no clone e reinstala o aplicativo e suas dependências com pipx. Rode sem `sudo`. Se houver alterações locais em arquivos versionados ou se as branches tiverem divergido, a atualização para antes da instalação. Se a instalação falhar, execute o comando novamente para tentar reinstalar o checkout já atualizado. Em clones em outro caminho, você pode chamar `./atualizar.sh` diretamente na raiz do clone.
+O comando chama `scripts/atualizar.sh`, que executa `git pull --ff-only` na branch configurada no clone e reinstala o aplicativo e suas dependências com pipx. Rode sem `sudo`. Se houver alterações locais em arquivos versionados ou se as branches tiverem divergido, a atualização para antes da instalação. Se a instalação falhar, execute o comando novamente para tentar reinstalar o checkout já atualizado. Em clones em outro caminho, você pode chamar `./scripts/atualizar.sh` diretamente na raiz do clone.
 
 ### Distribuir pelo APT no Ubuntu
 
