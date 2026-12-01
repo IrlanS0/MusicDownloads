@@ -605,6 +605,36 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(await execute(manifest, root / "audio", False, root / "logs"))
             self.assertTrue(overlapping.is_set())
 
+    # Mantém a faixa com falha de armazenamento na fila e conclui as demais.
+    async def test_album_directory_failure_does_not_cancel_batch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            destination = root / "audio"
+            destination.mkdir()
+            (destination / "Bloqueado").touch()
+            logs = root / "logs"
+            retry_path = root / "retomada.json"
+            manifest = manifest_from_rows([
+                ("Bloqueado", "Primeira", "https://youtu.be/OneVideo001"),
+                ("Disponível", "Segunda", "https://youtu.be/TwoVideo001"),
+            ])
+            manifest["format"] = "original"
+            manifest["_retry_file"] = retry_path
+            stages = {}
+
+            async def fake_process(command, log):
+                output = command[command.index("-o") + 1].replace("%(ext)s", "webm")
+                Path(output).write_bytes(b"audio")
+
+            with patch("remessa_musicas.media.process", fake_process):
+                self.assertFalse(await execute(manifest, destination, False, logs, stages=stages))
+
+            first, second = manifest["songs"]
+            self.assertEqual(stages, {first["key"]: "falhou", second["key"]: "concluido"})
+            self.assertTrue((destination / "Disponível" / "Segunda.webm").is_file())
+            pending = json.loads(retry_path.read_text())["items"]
+            self.assertEqual([item["name"] for item in pending], ["Primeira"])
+
     # Detecta duplicatas surgidas na retomada antes de enfileirar downloads concorrentes.
     async def test_duplicate_links_before_execution(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -614,7 +644,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             manifest["_retry_file"] = root / "retomada.json"
             called = []
 
-            async def fail(song, *args):
+            async def fail(song, *args, **kwargs):
                 called.append(song["name"])
                 return {"status": "falhou", "error": "sem conexão", "repair_link": True}
 
@@ -720,7 +750,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             manifest = {"songs": songs, "config": {"downloads": 5, "conversions": 2}, "_retry_file": dest / "retomada.json"}
             called = []
 
-            async def fake_run(song, config, destination, dl_limit, cv_limit, logs):
+            async def fake_run(song, config, destination, dl_limit, cv_limit, logs, *, stages=None):
                 called.append(song["album"])
                 await asyncio.sleep(0.01 if song["album"] == "um" else 0)
                 album_dir = destination / song["album"]
@@ -749,14 +779,14 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             manifest = read_song_list(source)
             manifest["_retry_file"] = queue
 
-            async def fail(song, *args):
+            async def fail(song, *args, **kwargs):
                 return {"status": "falhou", "error": "sem conexão", "repair_link": True}
 
             with patch("remessa_musicas.pipeline.run_song", fail):
                 self.assertFalse(await execute(manifest, root / "audio", False, root / "logs"))
             self.assertEqual(len(json.loads(queue.read_text())["items"]), 2)
 
-            async def succeed(song, manifest, destination, *args):
+            async def succeed(song, manifest, destination, *args, **kwargs):
                 folder = destination / song["album"]
                 folder.mkdir(exist_ok=True)
                 (folder / (song["name"] + ".mp3")).write_bytes(b"audio")

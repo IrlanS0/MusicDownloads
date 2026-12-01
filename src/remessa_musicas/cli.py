@@ -248,7 +248,7 @@ def read_repair_answer(prompt):
 async def execute_with_loading(manifest, destination, resume, logs):
     progress = create_progress(manifest)
     async with loading_indicator(progress):
-        success = await execute({**manifest, "_progress": progress}, destination, resume, logs)
+        success = await execute(manifest, destination, resume, logs, stages=progress["states"])
     if success or not manifest.get("_ask_missing_name"):
         return success
     followup, other_failures = collect_manual_titles(manifest, destination, logs)
