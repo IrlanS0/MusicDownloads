@@ -2,16 +2,13 @@
 
 import argparse
 import asyncio
-import csv
 from difflib import get_close_matches
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import sys
-import tempfile
 
 import yaml
 
@@ -28,9 +25,10 @@ from .manifest import (
     validate_video_link,
     video_identity,
 )
-from .metadata import clean_title, track_names
+from .metadata import track_names
 from .pipeline import execute
-from .search import clean_search_query, ranked_videos, read_search_tracks, search_words
+from .removal import read_removal_list, removal_targets
+from .search import clean_search_name, read_search_tracks, search_songs, selected_video, write_search_results
 from .state import (
     manifest_from_retry,
     pending_identity,
@@ -39,9 +37,6 @@ from .state import (
     write_state,
 )
 from .terminal import create_progress, loading_indicator, log_message, print_message, prompt_input
-
-
-SEARCH_LIMIT = 15
 
 
 # Lê a escolha do usuário, usando o valor sugerido ao pressionar Enter.
@@ -419,48 +414,6 @@ def read_input_file(path):
     return read_manifest(path, allow_invalid_links=True)
 
 
-# Consulta títulos em paralelo, preservando a ordem da lista no resultado.
-async def search_songs(names, log, concurrency, *, review=False):
-    limit = asyncio.Semaphore(concurrency)
-
-    async def search_one(name):
-        row = {"nome": name, "url": "", "titulo_encontrado": "", "visualizacoes": "",
-               "status": "não encontrada"}
-        query = clean_search_query(name)
-        if not search_words(query):
-            log_message(f"[{name}] informe o título da música")
-            return row
-        async with limit:
-            try:
-                with tempfile.TemporaryFile() as output:
-                    await media.process(["yt-dlp", "--ignore-config", "--flat-playlist", "--dump-single-json",
-                                   f"ytsearch{SEARCH_LIMIT}:{query}"], log, stdout=output)
-                    output.seek(0)
-                    payload = json.load(output)
-                if not isinstance(payload, dict) or not isinstance(payload.get("entries"), list):
-                    raise ValueError("formato inesperado na resposta do yt-dlp")
-                matches = ranked_videos(name, payload["entries"])
-            except (OSError, ValueError, RuntimeError) as exc:
-                log_message(f"[{name}] falha na busca: {exc}", file=sys.stderr)
-                return {**row, "status": "erro na busca"}
-        if matches and review:
-            return {**row, "_matches": matches}
-        if matches:
-            match = matches[0]
-            log_message(f"[{name}] {match['titulo_encontrado']} — {match['url']}")
-            return selected_video(row, match)
-        log_message(f"[{name}] nenhuma correspondência encontrada")
-        return row
-
-    return await asyncio.gather(*(search_one(name) for name in names))
-
-
-# Mantém apenas os campos exportáveis da opção escolhida.
-def selected_video(row, match):
-    fields = {field: match[field] for field in ("url", "titulo_encontrado", "visualizacoes")}
-    return {**row, **fields, "status": "encontrada"}
-
-
 # Permite ouvir a versão pelo link e escolher antes de gravar o CSV ou baixar.
 def review_search_results(rows):
     for index, row in enumerate(rows):
@@ -495,20 +448,6 @@ def review_search_results(rows):
                 rows[index] = selected_video(row, matches[choice - 1])
                 break
             print_message(f"Digite um número entre 0 e {len(matches)}.")
-
-
-# Salva todas as buscas em um CSV que também pode ser passado ao comando add.
-def write_search_results(path, rows):
-    output = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False)
-    temporary = Path(output.name)
-    try:
-        with output:
-            writer = csv.DictWriter(output, fieldnames=["album", "nome", "url", "consulta", "titulo_encontrado", "visualizacoes", "status"])
-            writer.writeheader()
-            writer.writerows({**row, "consulta": row["nome"], "nome": clean_search_name(row["nome"])} for row in rows)
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 # Busca um nome ou uma lista, salva o resultado e oferece baixar os vídeos encontrados.
@@ -574,121 +513,6 @@ def find_songs(argv):
     return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=not args.yes)) else 1
 
 
-# Preserva títulos pesquisados que contenham separadores de caminho.
-def clean_search_name(name):
-    return safe_name(name.replace("/", "_").replace("\\", "_").strip().lstrip(".").strip() or "Faixa")
-
-
-# Lê a identidade da faixa e, quando existir, o título encontrado na busca.
-def read_removal_list(path):
-    rows = []
-    with path.open(encoding="utf-8-sig", newline="") as source:
-        if path.suffix.casefold() == ".csv":
-            reader = csv.DictReader(source)
-            fields = {field.strip().casefold(): field for field in reader.fieldnames or []}
-            if "album" not in fields or not {"nome", "url"} & fields.keys():
-                raise ValueError("CSV de remoção deve conter album e pelo menos uma coluna nome ou url")
-            for row in reader:
-                url = (row.get(fields.get("url")) or "").strip()
-                if row.get(fields.get("status")) == "pulada" and not url:
-                    continue
-                rows.append((row[fields["album"]], row.get(fields.get("nome")), url,
-                             row.get(fields.get("titulo_encontrado"))))
-        elif path.suffix.casefold() == ".txt":
-            for number, line in enumerate(source, 1):
-                if not line.strip() or line.lstrip().startswith("#"):
-                    continue
-                fields = line.strip().split("|")
-                if len(fields) not in {2, 3}:
-                    raise ValueError(f"TXT, linha {number}: esperado álbum | nome [| URL]")
-                album, name = (field.strip() for field in fields[:2])
-                url = fields[2].strip() if len(fields) == 3 else ""
-                if not url and name.startswith("https://"):
-                    name, url = "", name
-                rows.append((album, name, url, None))
-        elif path.suffix.casefold() in {".yaml", ".yml"}:
-            data = yaml.safe_load(source)
-            if not isinstance(data, dict) or not isinstance(data.get("albuns"), list):
-                raise ValueError("YAML de remoção deve conter albuns com nome e musicas")
-            for album in data["albuns"]:
-                if not isinstance(album, dict) or not isinstance(album.get("musicas"), list):
-                    raise ValueError("álbum inválido no YAML de remoção")
-                for song in album["musicas"]:
-                    if not isinstance(song, dict):
-                        raise ValueError("música inválida no YAML de remoção")
-                    rows.append((album.get("nome"), song.get("nome"), song.get("url") or "", None))
-        else:
-            raise ValueError("use um arquivo CSV, TXT ou YAML para remover músicas")
-    if not rows:
-        raise ValueError("a lista de remoção está vazia")
-    return rows
-
-
-# Carrega registros de download bem-sucedido, incluindo relatórios anteriores à correção.
-def removal_history(base):
-    history = {}
-    for path in (Path.cwd() / "downloads").glob("*/resultado.json"):
-        try:
-            report = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(report, dict):
-            continue
-        for key, row in report.items():
-            if not isinstance(row, dict) or row.get("status") != "concluido":
-                continue
-            album, file = row.get("album"), row.get("file")
-            if not isinstance(album, str) or not isinstance(file, str):
-                continue
-            if row.get("destination", str(base)) == str(base):
-                history.setdefault(album, []).append((key, row))
-    return history
-
-
-# Compara nomes de arquivo antigos e novos sem descartar qualificadores como "(Ao vivo)".
-def removal_names(stem):
-    unnumbered = re.sub(r"^[0-9]+ - ", "", stem)
-    title, separator, artist = unnumbered.rpartition(" - ")
-    variants = [stem, unnumbered]
-    if separator:
-        variants.extend((title, f"{artist} - {title}"))
-    return {search_words(clean_title(value)) for value in variants} - {""}
-
-
-# Usa o histórico da faixa sempre que possível e só aceita uma correspondência por nome normalizado.
-def removal_matches(files, history, album, name, url, found_title):
-    filenames = {file.name: file for file in files}
-    keys = {song_key(album, title, url) for title in {name, ""}} if url else set()
-    video = video_identity(url) if url else None
-    recorded = set()
-    for key, row in history:
-        if row["file"] not in filenames:
-            continue
-        source_url = row.get("source_url")
-        same_link = video and video[0] == "video" and isinstance(source_url, str) and video_identity(source_url) == video
-        same_name = not url and name and row.get("source_name") == name
-        if key in keys or same_link or same_name:
-            recorded.add(filenames[row["file"]])
-    if recorded:
-        if len({file.stem.casefold() for file in recorded}) > 1:
-            raise ValueError("o histórico aponta para mais de uma faixa; informe o nome completo do arquivo")
-        return recorded
-
-    exact = [file for file in files if name and file.stem.casefold() == name.casefold()]
-    if exact:
-        return exact
-    for value in (found_title, name):
-        normalized = search_words(clean_title(value))
-        if not normalized:
-            continue
-        candidates = [file for file in files if normalized in removal_names(file.stem)]
-        if len({file.stem.casefold() for file in candidates}) > 1:
-            raise ValueError("mais de uma faixa corresponde ao nome; informe o link original ou o nome completo do arquivo")
-        if candidates:
-            return candidates
-    return []
-
-
 # Localiza apenas áudios solicitados, mostra o plano e remove após confirmação.
 def remove_songs(argv):
     args = build_add_parser("rm").parse_args(argv)
@@ -698,38 +522,7 @@ def remove_songs(argv):
         path = Path(args.file or prompt_input("Caminho do arquivo CSV, TXT ou YAML: ").strip()).expanduser()
         rows = read_removal_list(path)
     base = (args.destination.expanduser() if args.destination else music_directory()).resolve()
-    targets, seen = [], set()
-    extensions = {".mp3", ".m4a", ".opus", ".webm", ".ogg", ".mp4", ".aac", ".flac", ".wav", ".mka"}
-    history = removal_history(base)
-    albums = {}
-    for album, name, url, found_title in rows:
-        album = safe_name(album)
-        if (name is not None and not isinstance(name, str)) or not isinstance(url, str):
-            raise ValueError("nome ou URL inválidos na lista de remoção")
-        name = (name or "").strip()
-        url = url.strip()
-        if Path(name).suffix.casefold() in extensions:
-            name = name[:-len(Path(name).suffix)]
-        if not (name or url or found_title):
-            raise ValueError(f"álbum {album}: informe o nome ou o link para remover a música")
-        if album not in albums:
-            folder = base / album
-            if folder.is_symlink() or folder.resolve().parent != base:
-                raise ValueError(f"pasta de álbum insegura: {folder}")
-            albums[album] = [file for file in folder.iterdir() if file.suffix.casefold() in extensions
-                             and file.is_file() and not file.is_symlink()] if folder.is_dir() else []
-        label = name or url or found_title
-        try:
-            matches = removal_matches(albums[album], history.get(album, ()), album, name, url, found_title)
-        except ValueError as exc:
-            print_message(f"Aviso: {album}/{label}: {exc}", file=sys.stderr)
-            continue
-        if not matches:
-            print_message(f"Aviso: música não encontrada: {album}/{label}", file=sys.stderr)
-        for file in sorted(matches):
-            if file not in seen:
-                targets.append(file)
-                seen.add(file)
+    targets = removal_targets(rows, base)
     if not targets:
         print_message("Nenhum áudio encontrado para remover.")
         return 0
