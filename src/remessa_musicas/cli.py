@@ -3,11 +3,9 @@
 import argparse
 import asyncio
 import csv
-from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from difflib import get_close_matches
 import hashlib
-import itertools
 import json
 import os
 from pathlib import Path
@@ -24,6 +22,7 @@ import yaml
 
 from .metadata import clean_title, indexed_name, track_names
 from .search import clean_search_query, ranked_videos, read_search_tracks, search_words
+from .terminal import create_progress, loading_indicator, log_message, print_message, prompt_input
 
 
 FORMATS = {"mp3", "m4a", "opus", "original"}
@@ -52,11 +51,11 @@ def ask_concurrency(label, value, default, yes):
         return positive_concurrency(value, label)
     if not yes and sys.stdin.isatty():
         while True:
-            entered = input(f"{label} [Enter = {default}]: ").strip()
+            entered = prompt_input(f"{label} [Enter = {default}]: ").strip()
             try:
                 return positive_concurrency(int(entered) if entered else default, label)
             except ValueError:
-                print(f"Aviso: {label.lower()} deve ser um inteiro maior ou igual a 1.", file=sys.stderr)
+                print_message(f"Aviso: {label.lower()} deve ser um inteiro maior ou igual a 1.", file=sys.stderr)
     return default
 
 
@@ -66,7 +65,7 @@ def choose_concurrency(manifest, args):
         manifest["config"][field] = ask_concurrency(
             label, getattr(args, field, None), manifest["config"][field], args.yes
         )
-    print(f"Downloads simultâneos: {manifest['config']['downloads']} | Conversões simultâneas: {manifest['config']['conversions']}")
+    print_message(f"Downloads simultâneos: {manifest['config']['downloads']} | Conversões simultâneas: {manifest['config']['conversions']}")
 
 
 # Identifica o vídeo independentemente do domínio, da playlist e de parâmetros extras.
@@ -293,12 +292,12 @@ def check_tools():
         binary = shutil.which(name)
         if not binary:
             missing.append(name)
-            print(f"{name}: ausente")
+            print_message(f"{name}: ausente")
             continue
         result = subprocess.run([binary, "--version" if name == "yt-dlp" else "-version"], capture_output=True, text=True, timeout=10)
-        print(f"{name}: {result.stdout.splitlines()[0] if result.stdout else 'versão desconhecida'}")
+        print_message(f"{name}: {result.stdout.splitlines()[0] if result.stdout else 'versão desconhecida'}")
     runtimes = [name for name in ("deno", "node", "bun", "qjs") if shutil.which(name)]
-    print("runtime JavaScript: " + (", ".join(runtimes) if runtimes else "ausente; suporte YouTube pode falhar"))
+    print_message("runtime JavaScript: " + (", ".join(runtimes) if runtimes else "ausente; suporte YouTube pode falhar"))
     return not missing
 
 
@@ -339,70 +338,6 @@ async def process(command: list[str], log: Path, *, stdout=None):
             raise
     if code:
         raise RuntimeError(f"{Path(command[0]).name} terminou com código {code}; consulte {log}")
-
-
-# Limpa a linha da animação antes de escrever uma mensagem em português.
-def log_message(message, *, file=None, flush=True):
-    if sys.stderr.isatty() and os.environ.get("TERM") != "dumb":
-        sys.stderr.write("\r\033[2K")
-        sys.stderr.flush()
-    print(message, file=file, flush=flush)
-
-
-# Monta uma linha de progresso adaptada à largura e à codificação do terminal.
-def loading_line(progress, frame):
-    states = list(progress["states"].values())
-    total = len(states)
-    done = states.count("concluido")
-    failed = states.count("falhou")
-    finished = done + failed
-    ratio = finished / total if total else 0
-    elapsed = max(0, int(time.monotonic() - progress["started"]))
-    clock = f"{elapsed // 60:02d}:{elapsed % 60:02d}"
-    width = shutil.get_terminal_size(fallback=(80, 24)).columns
-    if width < 55:
-        return f"{frame} {finished}/{total} | {failed} falhas | {clock}"[:max(1, width - 1)]
-    if width >= 115:
-        detail = f"OK {done} | falhas {failed} | download {states.count('download')}/{progress.get('downloads', 5)} | conversão {states.count('conversao')}/{progress.get('conversions', 2)} | fila {states.count('fila')}"
-    elif width < 75:
-        detail = f"falhas {failed}"
-    else:
-        detail = f"OK {done} !{failed} D:{states.count('download')}/{progress.get('downloads', 5)} C:{states.count('conversao')}/{progress.get('conversions', 2)}"
-    fixed = f"{frame} [] {ratio:3.0%} {finished}/{total} | {detail} | {clock}"
-    bar_width = min(24, max(1, width - len(fixed) - 1))
-    filled = int(bar_width * ratio)
-    bar = "━" * filled + "─" * (bar_width - filled) if progress["unicode"] else "#" * filled + "-" * (bar_width - filled)
-    line = f"{frame} [{bar}] {ratio:3.0%} {finished}/{total} | {detail} | {clock}"
-    if os.environ.get("NO_COLOR") is None:
-        return f"\033[35m{line}\033[0m"
-    return line
-
-
-# Atualiza a barra com os resultados reais e o tempo decorrido da remessa.
-async def animate_loading(progress=None):
-    progress = progress or {"states": {}, "started": time.monotonic(), "unicode": True}
-    frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if progress["unicode"] else "|/-\\"
-    for frame in itertools.cycle(frames):
-        sys.stderr.write("\r\033[2K" + loading_line(progress, frame))
-        sys.stderr.flush()
-        await asyncio.sleep(0.1)
-
-
-# Mantém a animação ativa no terminal e garante sua limpeza ao terminar.
-@asynccontextmanager
-async def loading_indicator(progress=None):
-    interactive = sys.stderr.isatty() and os.environ.get("TERM") != "dumb"
-    animation = asyncio.create_task(animate_loading(progress)) if interactive else None
-    if animation is not None:
-        sys.stderr.write("\033[?25l")
-    try:
-        yield
-    finally:
-        if animation is not None:
-            animation.cancel()
-            await asyncio.gather(animation, return_exceptions=True)
-            sys.stderr.write("\033[?25h\r\033[2K")
-            sys.stderr.flush()
 
 
 # Registra a etapa atual para refletir o uso real das filas na barra de progresso.
@@ -735,13 +670,13 @@ def resume_queue(args):
     queue = read_retry_queue(path)
     items = queue["items"] if args.file is not None else queue["items"][:1]
     if not items:
-        print("Nenhuma música pendente para retomar.")
+        print_message("Nenhuma música pendente para retomar.")
         return 0
     if not check_tools():
         return 1
     if not args.yes:
-        if input(f"Retomar {len(items)} música(s)? [s/N] ").strip().casefold() not in {"s", "sim"}:
-            print("Cancelado.")
+        if prompt_input(f"Retomar {len(items)} música(s)? [s/N] ").strip().casefold() not in {"s", "sim"}:
+            print_message("Cancelado.")
             return 0
     items, ignored = unique_song_links(items)
     if ignored:
@@ -801,8 +736,8 @@ async def execute_batch(groups, *, offer_repair):
                 continue
             if result.get("repair_link") and item is not None:
                 label = item["name"] or result.get("title") or "(sem nome)"
-                print(f"[{item['album']} / {label}] {item['url'] or '(link vazio)'}")
-                print(f"  {result['error']}")
+                print_message(f"[{item['album']} / {label}] {item['url'] or '(link vazio)'}")
+                print_message(f"  {result['error']}")
                 pending.append(item)
             else:
                 unresolved = True
@@ -864,7 +799,7 @@ async def execute_batch(groups, *, offer_repair):
 # Conserva a pendência quando a entrada do terminal é encerrada.
 def read_repair_answer(prompt):
     try:
-        return input(prompt).strip()
+        return prompt_input(prompt).strip()
     except EOFError:
         return ""
 
@@ -883,15 +818,7 @@ def prune_sessions(sessions: Path):
 
 # Executa a remessa com animação de atividade no terminal interativo.
 async def execute_with_loading(manifest, destination, resume, logs):
-    encoding = getattr(sys.stderr, "encoding", None) or "utf-8"
-    try:
-        "⠋━".encode(encoding)
-        unicode_output = True
-    except (UnicodeEncodeError, LookupError):
-        unicode_output = False
-    progress = {"states": {song["key"]: "fila" for song in manifest["songs"]},
-                "started": time.monotonic(), "unicode": unicode_output,
-                "downloads": manifest["config"]["downloads"], "conversions": manifest["config"]["conversions"]}
+    progress = create_progress(manifest)
     async with loading_indicator(progress):
         success = await execute({**manifest, "_progress": progress}, destination, resume, logs)
     if success or not manifest.get("_ask_missing_name"):
@@ -921,7 +848,7 @@ def collect_manual_titles(manifest, destination, logs):
             other_failures = True
             continue
         try:
-            title = input(f"[{song['album']}] Sem título para {song['url']}. Nome da música (Enter para adiar): ").strip()
+            title = prompt_input(f"[{song['album']}] Sem título para {song['url']}. Nome da música (Enter para adiar): ").strip()
         except EOFError:
             title = ""
         if not track_names({}, title)[0]:
@@ -1037,21 +964,21 @@ def logs_for_file(path: Path):
 def add_songs(argv):
     args = build_add_parser().parse_args(argv)
     if args.file is None:
-        album = input("Nome do álbum: ").strip()
-        url = input("URL da música: ").strip()
+        album = prompt_input("Nome do álbum: ").strip()
+        url = prompt_input("URL da música: ").strip()
         manifest = manifest_from_rows([(album, "", url)], allow_invalid_links=True)
         logs = Path.cwd() / "downloads" / f"add-{manifest['songs'][0]['key']}"
     else:
-        path = Path(args.file or input("Caminho do arquivo CSV, TXT ou YAML: ").strip()).expanduser()
+        path = Path(args.file or prompt_input("Caminho do arquivo CSV, TXT ou YAML: ").strip()).expanduser()
         manifest = read_input_file(path)
         logs = logs_for_file(path)
     manifest["_auto_names"] = True
     destination = args.destination.expanduser() if args.destination else music_directory()
-    print(f"Remessa: {len(manifest['albums'])} álbum(ns), {len(manifest['songs'])} música(s) | destino: {destination}")
+    print_message(f"Remessa: {len(manifest['albums'])} álbum(ns), {len(manifest['songs'])} música(s) | destino: {destination}")
     if not check_tools():
         return 1
-    if args.file is not None and not args.yes and input("Você tem autorização para baixar esses itens e deseja continuar? [s/N] ").strip().casefold() not in {"s", "sim"}:
-        print("Cancelado.")
+    if args.file is not None and not args.yes and prompt_input("Você tem autorização para baixar esses itens e deseja continuar? [s/N] ").strip().casefold() not in {"s", "sim"}:
+        print_message("Cancelado.")
         return 0
     choose_concurrency(manifest, args)
     return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=not args.yes)) else 1
@@ -1112,7 +1039,7 @@ def review_search_results(rows):
         matches = row.pop("_matches", [])
         if not matches:
             continue
-        print(f"\nVersões de {row['nome']!r}")
+        print_message(f"\nVersões de {row['nome']!r}")
         for number, match in enumerate(matches, 1):
             details = []
             if match["channel"]:
@@ -1123,12 +1050,12 @@ def review_search_results(rows):
                 details.append(f"{minutes}:{seconds:02d}")
             if match["visualizacoes"] is not None:
                 details.append(f"{match['visualizacoes']} visualizações")
-            print(f"  {number}. {match['titulo_encontrado'] or '(sem título)'}")
+            print_message(f"  {number}. {match['titulo_encontrado'] or '(sem título)'}")
             if details:
-                print(f"     {' · '.join(details)}")
-            print(f"     {match['url']}")
+                print_message(f"     {' · '.join(details)}")
+            print_message(f"     {match['url']}")
         while True:
-            answer = input("Qual versão? [Enter = 1, 0 = pular]: ").strip()
+            answer = prompt_input("Qual versão? [Enter = 1, 0 = pular]: ").strip()
             try:
                 choice = int(answer or "1")
             except ValueError:
@@ -1139,7 +1066,7 @@ def review_search_results(rows):
             if 1 <= choice <= len(matches):
                 rows[index] = selected_video(row, matches[choice - 1])
                 break
-            print(f"Digite um número entre 0 e {len(matches)}.")
+            print_message(f"Digite um número entre 0 e {len(matches)}.")
 
 
 # Salva todas as buscas em um CSV que também pode ser passado ao comando add.
@@ -1161,13 +1088,13 @@ def find_songs(argv):
     args = build_add_parser("find").parse_args(argv)
     output = None
     if args.file is None:
-        name = input("Nome da música (ou Artista - Música): ").strip()
+        name = prompt_input("Nome da música (ou Artista - Música): ").strip()
         if not name:
             raise ValueError("informe o nome da música")
         names = [name]
         logs = Path.cwd() / "downloads" / "find"
     else:
-        filename = args.file or input("Caminho do arquivo TXT ou CSV: ").strip()
+        filename = args.file or prompt_input("Caminho do arquivo TXT ou CSV: ").strip()
         if not filename:
             raise ValueError("informe o caminho do arquivo")
         path = Path(filename).expanduser()
@@ -1185,28 +1112,28 @@ def find_songs(argv):
     if len(names) > 1:
         args.downloads = search_limit
     logs.mkdir(parents=True, exist_ok=True)
-    print(f"Buscando {len(names)} faixa(s) no YouTube, até {min(search_limit, len(names))} por vez...", flush=True)
+    print_message(f"Buscando {len(names)} faixa(s) no YouTube, até {min(search_limit, len(names))} por vez...", flush=True)
     rows = asyncio.run(search_songs(names, logs / "busca.log", search_limit, review=args.review))
     if args.review:
         review_search_results(rows)
     if output is not None:
         rows = [{**row, "album": album} for row, album in zip(rows, albums, strict=True)]
         write_search_results(output, rows)
-        print(f"Resultado da busca: {output}")
+        print_message(f"Resultado da busca: {output}")
     found = [row for row in rows if row["url"]]
     if not found:
         return 0 if any(row["status"] == "pulada" for row in rows) else 1
     if not args.yes:
         try:
-            answer = input(f"Baixar {len(found)} faixa(s) encontrada(s)? [S/n] ").strip().casefold()
+            answer = prompt_input(f"Baixar {len(found)} faixa(s) encontrada(s)? [S/n] ").strip().casefold()
             while answer not in {"", "s", "sim", "n", "não", "nao"}:
-                answer = input("Responda s ou n [S/n]: ").strip().casefold()
+                answer = prompt_input("Responda s ou n [S/n]: ").strip().casefold()
         except EOFError:
             return 0
         if answer in {"n", "não", "nao"}:
             return 0
     if output is None:
-        album = safe_name(input("Nome do álbum: ").strip())
+        album = safe_name(prompt_input("Nome do álbum: ").strip())
         found = [{**row, "album": album} for row in found]
     if not check_tools():
         return 1
@@ -1338,9 +1265,9 @@ def removal_matches(files, history, album, name, url, found_title):
 def remove_songs(argv):
     args = build_add_parser("rm").parse_args(argv)
     if args.file is None:
-        rows = [(input("Nome do álbum: ").strip(), input("Nome da música (sem extensão): ").strip(), "", None)]
+        rows = [(prompt_input("Nome do álbum: ").strip(), prompt_input("Nome da música (sem extensão): ").strip(), "", None)]
     else:
-        path = Path(args.file or input("Caminho do arquivo CSV, TXT ou YAML: ").strip()).expanduser()
+        path = Path(args.file or prompt_input("Caminho do arquivo CSV, TXT ou YAML: ").strip()).expanduser()
         rows = read_removal_list(path)
     base = (args.destination.expanduser() if args.destination else music_directory()).resolve()
     targets, seen = [], set()
@@ -1367,22 +1294,22 @@ def remove_songs(argv):
         try:
             matches = removal_matches(albums[album], history.get(album, ()), album, name, url, found_title)
         except ValueError as exc:
-            print(f"Aviso: {album}/{label}: {exc}", file=sys.stderr)
+            print_message(f"Aviso: {album}/{label}: {exc}", file=sys.stderr)
             continue
         if not matches:
-            print(f"Aviso: música não encontrada: {album}/{label}", file=sys.stderr)
+            print_message(f"Aviso: música não encontrada: {album}/{label}", file=sys.stderr)
         for file in sorted(matches):
             if file not in seen:
                 targets.append(file)
                 seen.add(file)
     if not targets:
-        print("Nenhum áudio encontrado para remover.")
+        print_message("Nenhum áudio encontrado para remover.")
         return 0
-    print("Arquivos que serão removidos:")
+    print_message("Arquivos que serão removidos:")
     for file in targets:
-        print(f"  {file}")
-    if not args.yes and input(f"Excluir definitivamente {len(targets)} arquivo(s)? [s/N] ").strip().casefold() not in {"s", "sim"}:
-        print("Cancelado.")
+        print_message(f"  {file}")
+    if not args.yes and prompt_input(f"Excluir definitivamente {len(targets)} arquivo(s)? [s/N] ").strip().casefold() not in {"s", "sim"}:
+        print_message("Cancelado.")
         return 0
     failures = 0
     for file in targets:
@@ -1390,11 +1317,11 @@ def remove_songs(argv):
             if file.parent.is_symlink() or file.parent.resolve().parent != base or file.is_symlink() or not file.is_file():
                 raise ValueError(f"arquivo alterado ou inseguro: {file}")
             file.unlink()
-            print(f"Removido: {file}")
+            print_message(f"Removido: {file}")
         except (OSError, ValueError) as exc:
             failures += 1
-            print(f"Falha ao remover: {exc}", file=sys.stderr)
-    print(f"Resultado: {len(targets) - failures} removidos, {failures} falhos.")
+            print_message(f"Falha ao remover: {exc}", file=sys.stderr)
+    print_message(f"Resultado: {len(targets) - failures} removidos, {failures} falhos.")
     return 1 if failures else 0
 
 
@@ -1406,10 +1333,10 @@ def main(argv=None):
         try:
             return commands[argv[0]](argv[1:])
         except (OSError, ValueError, yaml.YAMLError, json.JSONDecodeError, EOFError) as exc:
-            print(f"Erro: {exc}", file=sys.stderr)
+            print_message(f"Erro: {exc}", file=sys.stderr)
             return 2
         except KeyboardInterrupt:
-            print("Interrompido; execute novamente para continuar.", file=sys.stderr)
+            print_message("Interrompido; execute novamente para continuar.", file=sys.stderr)
             return 130
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -1424,13 +1351,13 @@ def main(argv=None):
         manifest = read_manifest(manifest_path) if args.validate else read_input_file(manifest_path)
         destination = args.destination.expanduser() if args.destination else music_directory()
         logs = logs_for_file(manifest_path)
-        print(f"Remessa: {len(manifest['albums'])} álbuns, {len(manifest['songs'])} músicas | {manifest['format']} | destino: {destination}")
+        print_message(f"Remessa: {len(manifest['albums'])} álbuns, {len(manifest['songs'])} músicas | {manifest['format']} | destino: {destination}")
         if args.validate:
             return 0
         if not check_tools():
             return 1
-        if not args.yes and input("Você tem autorização para baixar esses itens e deseja continuar? [s/N] ").strip().casefold() not in {"s", "sim"}:
-            print("Cancelado.")
+        if not args.yes and prompt_input("Você tem autorização para baixar esses itens e deseja continuar? [s/N] ").strip().casefold() not in {"s", "sim"}:
+            print_message("Cancelado.")
             return 0
         if args.resume:
             manifest["_auto_names"] = True
@@ -1438,10 +1365,10 @@ def main(argv=None):
         choose_concurrency(manifest, args)
         return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=not args.yes)) else 1
     except (OSError, ValueError, yaml.YAMLError, json.JSONDecodeError, EOFError) as exc:
-        print(f"Erro: {exc}", file=sys.stderr)
+        print_message(f"Erro: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        print("Interrompido; use 'musics -r -f' para continuar.", file=sys.stderr)
+        print_message("Interrompido; use 'musics -r -f' para continuar.", file=sys.stderr)
         return 130
 
 

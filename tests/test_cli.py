@@ -13,8 +13,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from remessa_musicas.cli import DownloadTimeout, assign_indexes, attach_cover, build_parser, build_add_parser, execute, loading_indicator, loading_line, main, music_directory, process, prune_sessions, read_manifest, read_song_list, retry_entry, run_song, manifest_from_rows, choose_concurrency, song_key
+from remessa_musicas.cli import DownloadTimeout, assign_indexes, attach_cover, build_parser, build_add_parser, execute, main, music_directory, process, prune_sessions, read_manifest, read_song_list, retry_entry, run_song, manifest_from_rows, choose_concurrency, song_key
 from remessa_musicas.metadata import track_names
+from remessa_musicas.terminal import loading_indicator, loading_line
 
 
 class CommandTests(unittest.TestCase):
@@ -682,9 +683,9 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
     # Confere contadores reais, largura responsiva e suporte a terminais sem cores.
     async def test_progress_counters_and_terminal_fallback(self):
         progress = {"states": {"a": "concluido", "b": "falhou", "c": "download", "d": "conversao", "e": "fila"}, "started": 100, "unicode": True}
-        with patch("remessa_musicas.cli.time.monotonic", return_value=165), patch.dict("os.environ", {"NO_COLOR": "1"}):
+        with patch("remessa_musicas.terminal.time.monotonic", return_value=165), patch.dict("os.environ", {"NO_COLOR": "1"}):
             for width in (30, 55, 80, 120):
-                with patch("remessa_musicas.cli.shutil.get_terminal_size", return_value=os.terminal_size((width, 24))):
+                with patch("remessa_musicas.terminal.shutil.get_terminal_size", return_value=os.terminal_size((width, 24))):
                     line = loading_line(progress, "⠋")
                 self.assertLess(len(line), width)
                 self.assertIn("2/5", line)
