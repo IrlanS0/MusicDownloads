@@ -1,10 +1,22 @@
 """Leitura de listas de busca e seleção de vídeos por título e visualizações."""
 
+import asyncio
 import csv
+import json
+import os
+from pathlib import Path
 import re
+import sys
+import tempfile
 import unicodedata
 
+from . import media
+from .manifest import safe_name
 from .metadata import clean_title, search_basename
+from .terminal import log_message
+
+
+SEARCH_LIMIT = 15
 
 
 # Recupera nomes copiados do terminal, que pode cercá-los com aspas simples.
@@ -105,3 +117,64 @@ def ranked_videos(query, entries):
                 "duration": entry.get("duration"),
             }
     return sorted(matches.values(), key=lambda match: match["visualizacoes"] if match["visualizacoes"] is not None else -1, reverse=True)
+
+
+# Mantém apenas os campos exportáveis da opção escolhida.
+def selected_video(row, match):
+    fields = {field: match[field] for field in ("url", "titulo_encontrado", "visualizacoes")}
+    return {**row, **fields, "status": "encontrada"}
+
+
+# Preserva títulos pesquisados que contenham separadores de caminho.
+def clean_search_name(name):
+    return safe_name(name.replace("/", "_").replace("\\", "_").strip().lstrip(".").strip() or "Faixa")
+
+
+# Consulta títulos em paralelo, preservando a ordem da lista no resultado.
+async def search_songs(names, log, concurrency, *, review=False):
+    limit = asyncio.Semaphore(concurrency)
+
+    async def search_one(name):
+        row = {"nome": name, "url": "", "titulo_encontrado": "", "visualizacoes": "",
+               "status": "não encontrada"}
+        query = clean_search_query(name)
+        if not search_words(query):
+            log_message(f"[{name}] informe o título da música")
+            return row
+        async with limit:
+            try:
+                with tempfile.TemporaryFile() as output:
+                    await media.process(["yt-dlp", "--ignore-config", "--flat-playlist", "--dump-single-json",
+                                   f"ytsearch{SEARCH_LIMIT}:{query}"], log, stdout=output)
+                    output.seek(0)
+                    payload = json.load(output)
+                if not isinstance(payload, dict) or not isinstance(payload.get("entries"), list):
+                    raise ValueError("formato inesperado na resposta do yt-dlp")
+                matches = ranked_videos(name, payload["entries"])
+            except (OSError, ValueError, RuntimeError) as exc:
+                log_message(f"[{name}] falha na busca: {exc}", file=sys.stderr)
+                return {**row, "status": "erro na busca"}
+        if matches and review:
+            return {**row, "_matches": matches}
+        if matches:
+            match = matches[0]
+            log_message(f"[{name}] {match['titulo_encontrado']} — {match['url']}")
+            return selected_video(row, match)
+        log_message(f"[{name}] nenhuma correspondência encontrada")
+        return row
+
+    return await asyncio.gather(*(search_one(name) for name in names))
+
+
+# Salva todas as buscas em um CSV que também pode ser passado ao comando add.
+def write_search_results(path, rows):
+    output = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False)
+    temporary = Path(output.name)
+    try:
+        with output:
+            writer = csv.DictWriter(output, fieldnames=["album", "nome", "url", "consulta", "titulo_encontrado", "visualizacoes", "status"])
+            writer.writeheader()
+            writer.writerows({**row, "consulta": row["nome"], "nome": clean_search_name(row["nome"])} for row in rows)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
