@@ -8,6 +8,7 @@ Aplicativo de terminal para organizar remessas de áudio de conteúdo que você 
 
 | Quero… | Comando | O que acontece |
 | --- | --- | --- |
+| Atualizar a instalação | `musics update` | Atualiza o clone em `~/Programas/MusicsDownloads` e reinstala via pipx. |
 | Verificar a instalação | `musics -dg` | Verifica yt-dlp, FFmpeg e FFprobe. |
 | Validar uma remessa | `musics -v remessa.yaml` | Confere a estrutura e as entradas do YAML. |
 | Baixar por link | `musics add` | Pede o álbum e o link da faixa. |
@@ -103,13 +104,19 @@ Referências: [instalação oficial do yt-dlp](https://github.com/yt-dlp/yt-dlp/
 
 ### Atualizar pelo GitHub
 
-Se você instalou o aplicativo a partir de um clone com `pipx install --include-deps .`, execute na raiz do clone:
+Com o clone em `~/Programas/MusicsDownloads`, atualize o aplicativo de qualquer diretório:
 
 ```bash
-./atualizar.sh
+musics update
 ```
 
-O script atualiza a branch atual a partir da branch remota configurada, usando `git pull --ff-only`, e reinstala o aplicativo e suas dependências com pipx. Rode sem `sudo`. Se houver alterações locais em arquivos versionados ou se as branches tiverem divergido, a atualização para antes da instalação. Se a instalação falhar, você pode executar o script novamente para tentar reinstalar o checkout já atualizado.
+Se sua instalação ainda não reconhece o comando, execute uma vez:
+
+```bash
+bash ~/Programas/MusicsDownloads/atualizar.sh
+```
+
+O comando chama `atualizar.sh`, que executa `git pull --ff-only` na branch configurada no clone e reinstala o aplicativo e suas dependências com pipx. Rode sem `sudo`. Se houver alterações locais em arquivos versionados ou se as branches tiverem divergido, a atualização para antes da instalação. Se a instalação falhar, execute o comando novamente para tentar reinstalar o checkout já atualizado. Em clones em outro caminho, você pode chamar `./atualizar.sh` diretamente na raiz do clone.
 
 ### Distribuir pelo APT no Ubuntu
 

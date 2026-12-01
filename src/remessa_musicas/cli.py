@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 
 import yaml
@@ -335,7 +336,7 @@ class PortugueseParser(argparse.ArgumentParser):
 def build_parser():
     parser = PortugueseParser(prog="musics", add_help=False, allow_abbrev=False,
                               description="Baixa e organiza remessas de áudio.",
-                              epilog="Comandos: musics add, musics find e musics rm. Use -h após o comando para ver as opções.")
+                              epilog="Comandos: musics add, musics find, musics rm e musics update. Use -h após o comando para ver as opções.")
     parser._optionals.title = "Opções"
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
     actions = parser.add_mutually_exclusive_group(required=True)
@@ -546,10 +547,29 @@ def remove_songs(argv):
     return 1 if failures else 0
 
 
+# Atualiza a instalação usando o script do clone padrão.
+def update_app(argv):
+    parser = PortugueseParser(
+        prog="musics update",
+        add_help=False,
+        allow_abbrev=False,
+        description="Atualiza a instalação a partir de ~/Programas/MusicsDownloads.",
+    )
+    parser._optionals.title = "Opções"
+    parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
+    parser.parse_args(argv)
+
+    script = Path.home() / "Programas" / "MusicsDownloads" / "atualizar.sh"
+    if not script.is_file():
+        raise FileNotFoundError(f"script de atualização não encontrado: {script}")
+    result = subprocess.run(["bash", str(script)], check=False)
+    return result.returncode if result.returncode >= 0 else 128 - result.returncode
+
+
 # Interpreta os argumentos e encaminha a operação solicitada pelo usuário.
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    commands = {"add": add_songs, "rm": remove_songs, "find": find_songs}
+    commands = {"add": add_songs, "rm": remove_songs, "find": find_songs, "update": update_app}
     if argv and argv[0] in commands:
         try:
             return commands[argv[0]](argv[1:])
