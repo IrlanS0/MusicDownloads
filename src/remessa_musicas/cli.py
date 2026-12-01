@@ -3,7 +3,6 @@
 import argparse
 import asyncio
 import csv
-from datetime import datetime, timezone
 from difflib import get_close_matches
 import hashlib
 import json
@@ -13,13 +12,11 @@ import re
 import shutil
 import sys
 import tempfile
-import time
 
 import yaml
 
 from . import media
 from .manifest import (
-    DEFAULT_CONVERSIONS,
     DEFAULT_DOWNLOADS,
     manifest_from_rows,
     positive_concurrency,
@@ -31,14 +28,12 @@ from .manifest import (
     validate_video_link,
     video_identity,
 )
-from .metadata import clean_title, indexed_name, track_names
+from .metadata import clean_title, track_names
+from .pipeline import execute
 from .search import clean_search_query, ranked_videos, read_search_tracks, search_words
 from .state import (
-    assign_indexes,
-    completed_song,
     manifest_from_retry,
     pending_identity,
-    prune_sessions,
     read_retry_queue,
     retry_entry,
     write_state,
@@ -105,192 +100,6 @@ def music_directory() -> Path:
                 if path.is_absolute() and (path == home or home in path.parents):
                     return path
     return home / "Music"
-
-
-# Registra a etapa atual para refletir o uso real das filas na barra de progresso.
-def song_stage(manifest, song, stage):
-    if "_progress" in manifest:
-        manifest["_progress"]["states"][song["key"]] = stage
-
-
-# Baixa e converte uma faixa, respeitando limites e novas tentativas.
-async def run_song(song, manifest, destination, download_limit, convert_limit, logs=None):
-    try:
-        validate_video_link(song["url"])
-    except ValueError as exc:
-        return {"status": "falhou", "error": str(exc), "repair_link": True}
-    key = song["key"]
-    album_destination = destination / song["album"]
-    album_destination.mkdir(parents=True, exist_ok=True)
-    logs = logs or destination
-    log_dir = logs / key
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log = log_dir / "execucao.log"
-    started = time.monotonic()
-    name = song["name"]
-    title = name
-    status_name = name or song["url"]
-    tags = []
-    with tempfile.TemporaryDirectory(prefix=f"musics-{key}-") as temporary:
-        temp = Path(temporary)
-        if "index" in song:
-            info = {}
-            timed_out = False
-            if not song.get("manual_name"):
-                log_message(f"[{status_name}] consultando informações no YouTube")
-                async with download_limit:
-                    song_stage(manifest, song, "download")
-                    try:
-                        command = ["yt-dlp", "--ignore-config", "--no-playlist", "--skip-download", "--write-info-json", "-o", str(temp / "metadata.%(ext)s")]
-                        if manifest["format"] == "mp3":
-                            command.append("--write-thumbnail")
-                        await media.process([*command, song["url"]], log)
-                    except (OSError, RuntimeError) as exc:
-                        timed_out = isinstance(exc, media.DownloadTimeout)
-                        log_message(f"[{status_name}] consulta incompleta: {exc}", file=sys.stderr)
-                    try:
-                        info = json.loads((temp / "metadata.info.json").read_text(encoding="utf-8"))
-                    except (OSError, ValueError):
-                        pass
-                song_stage(manifest, song, "fila")
-            if timed_out and not info:
-                return {"status": "falhou", "error": "tempo limite da consulta ao YouTube", "repair_link": True}
-            title, artist = track_names(info if isinstance(info, dict) else {}, song.get("manual_name") or name)
-            if not title:
-                error = "título não encontrado; faixa guardada para retomada"
-                log_message(f"[{status_name}] {error}", file=sys.stderr)
-                return {"status": "falhou", "error": error, "missing_name": True}
-            name = indexed_name(song["index"], title, artist)
-            tags = ["-metadata", f"title={title}", "-metadata", f"artist={artist}",
-                    "-metadata", f"album={song['album']}", "-metadata", f"track={song['index']}"]
-        for attempt in range(1, manifest["config"]["attempts"] + 1):
-            downloading = True
-            try:
-                log_message(f"[{name}] download (tentativa {attempt})")
-                async with download_limit:
-                    song_stage(manifest, song, "download")
-                    await media.process(["yt-dlp", "--ignore-config", "--no-playlist", "--no-overwrites", "--concurrent-fragments", "1", "-f", "bestaudio/best", "-o", str(temp / "audio.%(ext)s"), song["url"]], log)
-                song_stage(manifest, song, "fila")
-                candidates = [p for p in temp.glob("audio.*") if p.is_file() and not p.name.endswith((".part", ".ytdl")) and p.stat().st_size > 0]
-                if len(candidates) != 1:
-                    raise RuntimeError("download não produziu exatamente um arquivo de áudio")
-                source = candidates[0]
-                downloading = False
-                async with convert_limit:
-                    song_stage(manifest, song, "conversao")
-                    log_message(f"[{name}] conversão")
-                    fmt = manifest["format"]
-                    extension = source.suffix if fmt == "original" else "." + fmt
-                    target = album_destination / (name + extension)
-                    if target.exists():
-                        raise RuntimeError(f"destino já existe: {target}; não foi sobrescrito")
-                    staging = temp / ("convertido" + extension)
-                    if fmt == "original":
-                        os.replace(source, staging)
-                    else:
-                        codec = {"mp3": "libmp3lame", "m4a": "aac", "opus": "libopus"}[fmt]
-                        id3 = ["-id3v2_version", "3"] if tags and fmt == "mp3" else []
-                        await media.process(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-threads", "1", "-filter_threads", "1", "-i", str(source), "-vn", "-map", "0:a:0", "-c:a", codec, "-threads", "1", "-b:a", f"{manifest['quality']}k", *tags, *id3, str(staging)], log)
-                        if not staging.is_file() or not staging.stat().st_size:
-                            raise RuntimeError("conversão não produziu arquivo válido")
-                        if tags and fmt == "mp3":
-                            staging = await media.attach_cover(staging, temp, log)
-                    # Copia primeiro para o mesmo volume do destino; o rename final é atômico.
-                    with tempfile.TemporaryDirectory(prefix=".musics-", dir=album_destination) as publish_dir:
-                        local_staging = Path(publish_dir) / target.name
-                        shutil.copyfile(staging, local_staging)
-                        if target.exists() or target.is_symlink():
-                            raise RuntimeError(f"destino já existe: {target}; não foi sobrescrito")
-                        os.replace(local_staging, target)
-                log_message(f"[{name}] concluído: {target}")
-                return {"status": "concluido", "album": song["album"], "file": target.name, "seconds": round(time.monotonic() - started, 1)}
-            except asyncio.CancelledError:
-                raise
-            except (OSError, RuntimeError) as exc:
-                song_stage(manifest, song, "fila")
-                error = str(exc)
-                log_message(f"[{name}] falha: {error}", file=sys.stderr)
-                if not isinstance(exc, media.DownloadTimeout) and attempt < manifest["config"]["attempts"] and not (album_destination / (name + ("." + manifest["format"] if manifest["format"] != "original" else ""))).exists():
-                    await asyncio.sleep(manifest["config"]["delay"] * attempt)
-                    continue
-                return {"status": "falhou", "error": error, "attempts": attempt,
-                        "repair_link": downloading, "title": title}
-
-
-# Coordena as tarefas concorrentes, a retomada e a persistência dos resultados.
-async def execute(manifest, destination, resume, logs=None):
-    destination.mkdir(parents=True, exist_ok=True)
-    logs = logs or destination
-    logs.mkdir(parents=True, exist_ok=True)
-    state_path = logs / "resultado.json"
-    sessions = logs / "sessoes"
-    sessions.mkdir(exist_ok=True)
-    session = sessions / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + f"-{os.getpid()}")
-    session.mkdir()
-    state = json.loads(state_path.read_text(encoding="utf-8")) if resume and state_path.exists() else {}
-    if not isinstance(state, dict):
-        raise ValueError("resultado.json inválido")
-    retry_path = manifest.get("_retry_file", Path.cwd() / "downloads" / "retomada.json")
-    queue = read_retry_queue(retry_path)
-    songs, ignored = unique_song_links(manifest["songs"])
-    if manifest.get("_auto_names"):
-        # Faixas já concluídas não consomem um novo índice.
-        active = [song for song in songs if not (resume and completed_song(song, state.get(song["key"]), destination))]
-        # Se um arquivo desapareceu, proteja seu índice antes de numerar novas faixas.
-        with_previous_index = [song for song in active if isinstance(state.get(song["key"]), dict)
-                               and state[song["key"]].get("index")]
-        new_songs = [song for song in active if song not in with_previous_index]
-        indexed = {song["key"]: song for song in assign_indexes(with_previous_index + new_songs, queue, destination, logs, state)}
-        songs = [indexed.get(song["key"], song) for song in songs]
-    manifest = {**manifest, "songs": songs}
-    if "_progress" in manifest:
-        manifest["_progress"]["states"] = {song["key"]: "fila" for song in songs}
-    ignored_entries = [retry_entry(song, manifest, destination, logs) for song in ignored]
-    queue["items"] = [item for item in queue["items"] if item not in ignored_entries]
-    entries = [retry_entry(song, manifest, destination, logs) for song in manifest["songs"]]
-    for entry in entries:
-        queue["items"] = [item for item in queue["items"] if pending_identity(item) != pending_identity(entry)]
-        queue["items"].append(entry)
-    retry_path.parent.mkdir(parents=True, exist_ok=True)
-    write_state(retry_path, queue)
-    dl_limit = asyncio.Semaphore(manifest["config"]["downloads"])
-    cv_limit = asyncio.Semaphore(manifest["config"]["conversions"])
-    tasks = []
-    for song in manifest["songs"]:
-        previous = state.get(song["key"])
-        if resume and completed_song(song, previous, destination):
-            log_message(f"[{song['name'] or previous['file']}] já concluído")
-            song_stage(manifest, song, "concluido")
-            queue["items"].remove(retry_entry(song, manifest, destination, logs))
-            write_state(retry_path, queue)
-            continue
-        tasks.append(asyncio.create_task(named_task(song, manifest, destination, dl_limit, cv_limit, session)))
-    try:
-        for future in asyncio.as_completed(tasks):
-            song, result = await future
-            if "index" in song:
-                result["index"] = song["index"]
-            if result["status"] == "concluido":
-                result.update(source_url=song["url"], source_name=song["name"], destination=str(destination.resolve()))
-            state[song["key"]] = result
-            song_stage(manifest, song, result["status"])
-            write_state(state_path, state)
-            if result["status"] == "concluido":
-                queue["items"].remove(retry_entry(song, manifest, destination, logs))
-            write_state(retry_path, queue)
-    finally:
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        prune_sessions(sessions)
-    current = [state.get(song["key"]) for song in manifest["songs"]]
-    counts = {status: sum(isinstance(row, dict) and row.get("status") == status for row in current) for status in ("concluido", "falhou")}
-    log_message(f"Resultado: {counts['concluido']} concluídos, {counts['falhou']} falhos. Relatório: {state_path}")
-    if queue["items"]:
-        log_message(f"Retomada: {retry_path} — use 'musics -r' ou 'musics -r -f'.")
-    return not counts["falhou"]
 
 
 # Retoma a primeira faixa pendente ou todos os itens de uma fila, preservando as demais.
@@ -433,11 +242,6 @@ def read_repair_answer(prompt):
         return prompt_input(prompt).strip()
     except EOFError:
         return ""
-
-
-# Associa o resultado assíncrono à faixa que o produziu.
-async def named_task(song, manifest, destination, dl_limit, cv_limit, logs):
-    return song, await run_song(song, manifest, destination, dl_limit, cv_limit, logs)
 
 
 # Executa a remessa com animação de atividade no terminal interativo.
