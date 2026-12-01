@@ -553,13 +553,13 @@ def update_app(argv):
         prog="musics update",
         add_help=False,
         allow_abbrev=False,
-        description="Atualiza a instalação a partir de ~/Programas/MusicsDownloads.",
+        description="Atualiza a instalação a partir de ~/Programas/MusicDownloads.",
     )
     parser._optionals.title = "Opções"
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
     parser.parse_args(argv)
 
-    script = Path.home() / "Programas" / "MusicsDownloads" / "atualizar.sh"
+    script = Path.home() / "Programas" / "MusicDownloads" / "atualizar.sh"
     if not script.is_file():
         raise FileNotFoundError(f"script de atualização não encontrado: {script}")
     result = subprocess.run(["bash", str(script)], check=False)
