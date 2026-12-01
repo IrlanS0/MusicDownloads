@@ -14,28 +14,39 @@ import shutil
 import sys
 import tempfile
 import time
-from urllib.parse import parse_qs, urlparse
 
 import yaml
 
 from . import media
+from .manifest import (
+    DEFAULT_CONVERSIONS,
+    DEFAULT_DOWNLOADS,
+    manifest_from_rows,
+    positive_concurrency,
+    read_manifest,
+    read_song_list,
+    safe_name,
+    song_key,
+    unique_song_links,
+    validate_video_link,
+    video_identity,
+)
 from .metadata import clean_title, indexed_name, track_names
 from .search import clean_search_query, ranked_videos, read_search_tracks, search_words
+from .state import (
+    assign_indexes,
+    completed_song,
+    manifest_from_retry,
+    pending_identity,
+    prune_sessions,
+    read_retry_queue,
+    retry_entry,
+    write_state,
+)
 from .terminal import create_progress, loading_indicator, log_message, print_message, prompt_input
 
 
-FORMATS = {"mp3", "m4a", "opus", "original"}
-YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "music.youtube.com"}
 SEARCH_LIMIT = 15
-DEFAULT_DOWNLOADS = 5
-DEFAULT_CONVERSIONS = 2
-
-
-# Valida apenas se a quantidade de tarefas é um inteiro positivo.
-def positive_concurrency(value, label):
-    if type(value) is not int or value < 1:
-        raise ValueError(f"{label}: informe um inteiro maior ou igual a 1.")
-    return value
 
 
 # Lê a escolha do usuário, usando o valor sugerido ao pressionar Enter.
@@ -59,55 +70,6 @@ def choose_concurrency(manifest, args):
             label, getattr(args, field, None), manifest["config"][field], args.yes
         )
     print_message(f"Downloads simultâneos: {manifest['config']['downloads']} | Conversões simultâneas: {manifest['config']['conversions']}")
-
-
-# Identifica o vídeo independentemente do domínio, da playlist e de parâmetros extras.
-def video_identity(url):
-    try:
-        parsed = urlparse(url.strip())
-        if parsed.scheme != "https" or parsed.hostname not in YOUTUBE_HOSTS or parsed.username or parsed.password:
-            return "url", url.strip()
-    except ValueError:
-        return "url", url.strip()
-    parts = parsed.path.strip("/").split("/")
-    video = None
-    if parsed.hostname == "youtu.be" and len(parts) == 1:
-        video = parts[0]
-    elif parsed.path.rstrip("/") == "/watch":
-        video = parse_qs(parsed.query).get("v", [None])[0]
-    elif len(parts) == 2 and parts[0] in {"shorts", "embed", "live"}:
-        video = parts[1]
-    return ("video", video) if video else ("url", url.strip())
-
-
-# Exige um vídeo específico antes de enviar o link ao yt-dlp.
-def validate_video_link(url):
-    kind, value = video_identity(url)
-    if kind != "video" or not re.fullmatch(r"[A-Za-z0-9_-]{11}", value):
-        raise ValueError("informe um link HTTPS direto de um vídeo do YouTube, com ID de 11 caracteres")
-
-
-# Mantém a identidade da faixa quando seu link é corrigido.
-def song_key(album, name, url):
-    return hashlib.sha256((album + "\0" + name + "\0" + url).encode()).hexdigest()[:16]
-
-
-# Mantém o primeiro link de cada vídeo no mesmo álbum e avisa sobre os demais.
-def unique_song_links(songs):
-    seen = set()
-    kept, ignored = [], []
-    for song in songs:
-        kind, value = video_identity(song["url"])
-        key = (song.get("destination", ""), song["album"].casefold(), kind, value)
-        if kind != "video" or not re.fullmatch(r"[A-Za-z0-9_-]{11}", value):
-            key += (song["name"],)
-        if key in seen:
-            log_message(f"Aviso: álbum {song['album']}: link repetido em '{song['name'] or song['url']}'; ignorado (primeira ocorrência mantida).", file=sys.stderr)
-            ignored.append(song)
-        else:
-            seen.add(key)
-            kept.append(song)
-    return kept, ignored
 
 
 # Resolve a pasta de músicas do usuário conforme o sistema operacional.
@@ -143,146 +105,6 @@ def music_directory() -> Path:
                 if path.is_absolute() and (path == home or home in path.parents):
                     return path
     return home / "Music"
-
-
-# Valida e sanitiza nomes de arquivos e pastas.
-def safe_name(value: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError("nome/pasta deve ser texto não vazio")
-    if value in {".", ".."} or value.startswith(".") or "/" in value or "\\" in value:
-        raise ValueError(f"nome/pasta inseguro: {value!r}")
-    cleaned = re.sub(r'[\x00-\x1f<>:"|?*]', "_", value).strip().rstrip(". ")
-    if not cleaned or cleaned in {".", ".."}:
-        raise ValueError(f"nome/pasta inválido: {value!r}")
-    return cleaned[:160]
-
-
-# Confere se um valor inteiro está dentro dos limites permitidos.
-def integer(value, name, low, high):
-    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
-        raise ValueError(f"{name} deve ser inteiro entre {low} e {high}")
-    return value
-
-
-# Lê a remessa YAML e valida seus itens e configurações.
-def read_manifest(path: Path, *, allow_invalid_links=False) -> dict:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return validate_manifest(data, allow_invalid_links=allow_invalid_links)
-
-
-# Valida a estrutura de uma remessa, independentemente da origem dos dados.
-def validate_manifest(data: dict, *, allow_invalid_links=False) -> dict:
-    if not isinstance(data, dict):
-        raise ValueError("a remessa deve ser um objeto YAML")
-    if "pasta" in data or "musicas" in data:
-        raise ValueError("formato antigo: use 'albuns' com 'nome' e 'musicas' em cada álbum")
-    fmt = data.get("formato", "mp3")
-    if fmt not in FORMATS:
-        raise ValueError(f"formato deve ser um de {', '.join(sorted(FORMATS))}")
-    quality = integer(data.get("qualidade", 192), "qualidade", 32, 320)
-    config = data.get("execucao", {})
-    if not isinstance(config, dict):
-        raise ValueError("execucao deve ser um objeto")
-    limits = {
-        "downloads": positive_concurrency(config.get("downloads_simultaneos", DEFAULT_DOWNLOADS), "downloads_simultaneos"),
-        "conversions": positive_concurrency(config.get("conversoes_simultaneas", DEFAULT_CONVERSIONS), "conversoes_simultaneas"),
-        "attempts": integer(config.get("tentativas", 3), "tentativas", 1, 10),
-        "delay": integer(config.get("intervalo_tentativas", 3), "intervalo_tentativas", 0, 60),
-    }
-    albums = data.get("albuns")
-    if not isinstance(albums, list) or not albums:
-        raise ValueError("albuns deve ser uma lista não vazia")
-    songs = []
-    seen_albums = set()
-    album_names = []
-    for album_index, album_data in enumerate(albums, 1):
-        if not isinstance(album_data, dict):
-            raise ValueError(f"álbum {album_index}: esperado nome e lista de músicas")
-        album = safe_name(album_data.get("nome"))
-        if album.casefold() in seen_albums:
-            raise ValueError(f"álbum {album_index}: nome repetido: {album}")
-        seen_albums.add(album.casefold())
-        album_names.append(album)
-        rows = album_data.get("musicas")
-        if not isinstance(rows, list) or not rows:
-            raise ValueError(f"álbum {album}: musicas deve ser uma lista não vazia")
-        seen_names = set()
-        for idx, row in enumerate(rows, 1):
-            if not isinstance(row, dict):
-                raise ValueError(f"álbum {album}, item {idx}: esperado nome e url")
-            raw_name = row.get("nome")
-            name = "" if raw_name is None or isinstance(raw_name, str) and not raw_name.strip() else safe_name(raw_name)
-            if name and name.casefold() in seen_names:
-                log_message(f"Aviso: álbum {album}, item {idx}: música repetida '{name}'; ignorada (primeira ocorrência mantida).", file=sys.stderr)
-                continue
-            url = row.get("url")
-            if url is None and allow_invalid_links:
-                url = ""
-            if not isinstance(url, str):
-                raise ValueError(f"álbum {album}, item {idx}: URL inválida")
-            if not allow_invalid_links:
-                parsed = urlparse(url)
-                if parsed.scheme != "https" or parsed.hostname not in YOUTUBE_HOSTS or parsed.username or parsed.password:
-                    raise ValueError(f"álbum {album}, item {idx}: somente URLs HTTPS do YouTube são aceitas")
-            if name:
-                seen_names.add(name.casefold())
-            key = song_key(album, name, url)
-            songs.append({"album": album, "name": name, "url": url, "key": key})
-    songs, _ = unique_song_links(songs)
-    return {"albums": album_names, "format": fmt, "quality": quality, "config": limits, "songs": songs}
-
-
-# Monta uma remessa a partir de linhas inseridas no terminal ou importadas.
-def manifest_from_rows(rows, *, allow_invalid_links=False):
-    albums = {}
-    for album, name, url in rows:
-        label = album.strip()
-        key = label.casefold()
-        albums.setdefault(key, {"nome": label, "musicas": []})["musicas"].append({"nome": name.strip(), "url": url.strip()})
-    return validate_manifest({"albuns": list(albums.values())}, allow_invalid_links=allow_invalid_links)
-
-
-# Importa faixas de um CSV com cabeçalho ou de um TXT separado por barras verticais.
-def read_song_list(path: Path, *, allow_invalid_links=False):
-    rows = []
-    with path.open("r", encoding="utf-8-sig", newline="") as source:
-        if path.suffix.casefold() == ".csv":
-            reader = csv.DictReader(source)
-            fields = {field.strip().casefold(): field for field in reader.fieldnames or []}
-            if not {"album", "url"} <= fields.keys():
-                raise ValueError("CSV: o cabeçalho deve conter album e url; nome é opcional")
-            has_review_status = "consulta" in fields and "status" in fields
-            for line, row in enumerate(reader, 2):
-                if None in row or row[fields["album"]] is None or (row[fields["url"]] is None and not allow_invalid_links):
-                    raise ValueError(f"CSV, linha {line}: esperado álbum e URL")
-                url = row[fields["url"]] or ""
-                if has_review_status and row[fields["status"]] == "pulada" and not url.strip():
-                    continue
-                rows.append((row[fields["album"]], row.get(fields.get("nome")) or "", url))
-        elif path.suffix.casefold() == ".txt":
-            for line, content in enumerate(source, 1):
-                content = content.strip()
-                if not content or content.startswith("#"):
-                    continue
-                fields = [field.strip() for field in content.split("|")]
-                if len(fields) == 2:
-                    rows.append((fields[0], "", fields[1]))
-                elif len(fields) == 3:
-                    rows.append(tuple(fields))
-                else:
-                    raise ValueError(f"TXT, linha {line}: esperado álbum | URL ou álbum | nome | URL")
-        else:
-            raise ValueError("a lista de músicas deve ter extensão .csv ou .txt")
-    if not rows:
-        raise ValueError("a lista de músicas está vazia")
-    return manifest_from_rows(rows, allow_invalid_links=allow_invalid_links)
-
-
-# Grava o relatório substituindo o arquivo anterior atomicamente.
-def write_state(path: Path, data: dict):
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
 
 
 # Registra a etapa atual para refletir o uso real das filas na barra de progresso.
@@ -395,69 +217,6 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                         "repair_link": downloading, "title": title}
 
 
-# Usa o primeiro índice livre de cada álbum e preserva as reservas das pendências.
-def assign_indexes(songs, queue, destination, logs, state):
-    base = str(destination.resolve())
-    log_base = str(logs.resolve())
-    reserved = {}
-    pending = {}
-    for item in queue["items"]:
-        if item["destination"] != base or not item.get("index"):
-            continue
-        album = item["album"]
-        reserved.setdefault(album, set()).add(item["index"])
-        if item["logs"] == log_base:
-            pending[(album, item["name"], item.get("original_url", item["url"]))] = item
-    indexed = []
-    scanned = set()
-    next_index = {}
-    for original in songs:
-        song = dict(original)
-        album = song["album"]
-        item = pending.get((album, song["name"], song.get("original_url", song["url"])), {})
-        for field in ("index", "manual_name", "original_url"):
-            if field in item:
-                song.setdefault(field, item[field])
-        if "original_url" in item and "original_url" not in original:
-            song["url"] = item["url"]
-        if album not in scanned:
-            folder = destination / album
-            used = reserved.setdefault(album, set())
-            if folder.is_dir():
-                for path in folder.iterdir():
-                    match = re.match(r"^([0-9]{1,19}) - ", path.name)
-                    if match and path.is_file():
-                        used.add(int(match[1]))
-            scanned.add(album)
-        if "index" not in song:
-            used = reserved[album]
-            previous = state.get(song["key"])
-            saved_index = previous.get("index") if isinstance(previous, dict) else None
-            if type(saved_index) is int and saved_index > 0 and saved_index not in used:
-                song["index"] = saved_index
-            else:
-                number = next_index.get(album, 1)
-                while number in used:
-                    number += 1
-                song["index"] = number
-                next_index[album] = number + 1
-        reserved[album].add(song["index"])
-        indexed.append(song)
-    return indexed
-
-
-# Confere se o arquivo registrado existe e pertence à faixa do relatório.
-def completed_song(song, previous, destination):
-    if not isinstance(previous, dict) or previous.get("status") != "concluido" or previous.get("album") != song["album"]:
-        return False
-    file = previous.get("file")
-    if not isinstance(file, str) or Path(file).name != file or "/" in file or "\\" in file:
-        return False
-    index = previous.get("index")
-    expected = file.startswith(f"{index} - ") if index else file == song["name"] + Path(file).suffix
-    return expected and (destination / song["album"] / file).is_file()
-
-
 # Coordena as tarefas concorrentes, a retomada e a persistência dos resultados.
 async def execute(manifest, destination, resume, logs=None):
     destination.mkdir(parents=True, exist_ok=True)
@@ -532,54 +291,6 @@ async def execute(manifest, destination, resume, logs=None):
     if queue["items"]:
         log_message(f"Retomada: {retry_path} — use 'musics -r' ou 'musics -r -f'.")
     return not counts["falhou"]
-
-
-# Guarda a faixa, suas configurações e o destino necessários para uma nova tentativa.
-def retry_entry(song, manifest, destination, logs):
-    return {"album": song["album"], "name": song["name"], "url": song["url"],
-            "format": manifest.get("format", "mp3"), "quality": manifest.get("quality", 192),
-            "config": manifest["config"], "destination": str(destination.resolve()), "logs": str(logs.resolve()),
-            **{field: song[field] for field in ("index", "manual_name", "original_url") if field in song}}
-
-
-# Identifica a pendência mesmo depois de corrigir o link.
-def pending_identity(item):
-    return (item["album"], item["name"], item.get("original_url", item["url"]),
-            item["destination"], item["logs"], item["format"], item["quality"])
-
-
-# Lê a fila persistente sem descartar itens de outras remessas.
-def read_retry_queue(path):
-    if not path.exists():
-        return {"version": 1, "items": []}
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("items"), list):
-        raise ValueError("arquivo de retomada inválido")
-    for item in data["items"]:
-        if not isinstance(item, dict) or not all(key in item for key in ("album", "name", "url", "format", "quality", "config", "destination", "logs")):
-            raise ValueError("item inválido no arquivo de retomada")
-        if "index" in item:
-            integer(item["index"], "índice", 1, sys.maxsize)
-    return data
-
-
-# Reconstrói uma remessa validada a partir de um item da fila de retomada.
-def manifest_from_retry(item):
-    config = item["config"]
-    if not isinstance(config, dict):
-        raise ValueError("configuração de retomada inválida")
-    manifest = validate_manifest({"formato": item["format"], "qualidade": item["quality"],
-        "execucao": {"downloads_simultaneos": config.get("downloads", DEFAULT_DOWNLOADS), "conversoes_simultaneas": config.get("conversions", DEFAULT_CONVERSIONS),
-                     "tentativas": config.get("attempts", 3), "intervalo_tentativas": config.get("delay", 3)},
-        "albuns": [{"nome": item["album"], "musicas": [{"nome": item["name"], "url": item["url"]}]}]},
-        allow_invalid_links=True)
-    song = manifest["songs"][0]
-    for field in ("index", "manual_name", "original_url"):
-        if field in item:
-            song[field] = item[field]
-    if "original_url" in song:
-        song["key"] = song_key(song["album"], song["name"], song["original_url"])
-    return manifest
 
 
 # Retoma a primeira faixa pendente ou todos os itens de uma fila, preservando as demais.
@@ -727,13 +438,6 @@ def read_repair_answer(prompt):
 # Associa o resultado assíncrono à faixa que o produziu.
 async def named_task(song, manifest, destination, dl_limit, cv_limit, logs):
     return song, await run_song(song, manifest, destination, dl_limit, cv_limit, logs)
-
-
-# Conserva as três sessões mais recentes e remove apenas diretórios de sessão antigos.
-def prune_sessions(sessions: Path):
-    previous = sorted((path for path in sessions.iterdir() if path.is_dir() and not path.is_symlink()), reverse=True)
-    for old in previous[3:]:
-        shutil.rmtree(old)
 
 
 # Executa a remessa com animação de atividade no terminal interativo.

@@ -13,7 +13,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from remessa_musicas.cli import assign_indexes, build_parser, build_add_parser, execute, main, music_directory, prune_sessions, read_manifest, read_song_list, retry_entry, run_song, manifest_from_rows, choose_concurrency, song_key
+from remessa_musicas.cli import build_parser, build_add_parser, execute, main, music_directory, run_song, choose_concurrency
+from remessa_musicas.manifest import manifest_from_rows, read_manifest, read_song_list, song_key
+from remessa_musicas.state import assign_indexes, prune_sessions, retry_entry
 from remessa_musicas.media import DownloadTimeout, attach_cover, process
 from remessa_musicas.metadata import track_names
 from remessa_musicas.terminal import loading_indicator, loading_line
