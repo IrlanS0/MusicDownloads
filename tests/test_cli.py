@@ -13,7 +13,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from remessa_musicas.cli import DownloadTimeout, assign_indexes, attach_cover, build_parser, build_add_parser, execute, main, music_directory, process, prune_sessions, read_manifest, read_song_list, retry_entry, run_song, manifest_from_rows, choose_concurrency, song_key
+from remessa_musicas.cli import assign_indexes, build_parser, build_add_parser, execute, main, music_directory, prune_sessions, read_manifest, read_song_list, retry_entry, run_song, manifest_from_rows, choose_concurrency, song_key
+from remessa_musicas.media import DownloadTimeout, attach_cover, process
 from remessa_musicas.metadata import track_names
 from remessa_musicas.terminal import loading_indicator, loading_line
 
@@ -40,8 +41,8 @@ class CommandTests(unittest.TestCase):
                 stdout.write(json.dumps({"entries": entries}).encode())
 
             with patch("pathlib.Path.cwd", return_value=root), \
-                 patch("remessa_musicas.cli.shutil.which", return_value="/usr/bin/yt-dlp"), \
-                 patch("remessa_musicas.cli.process", simulate_search), \
+                 patch("remessa_musicas.media.shutil.which", return_value="/usr/bin/yt-dlp"), \
+                 patch("remessa_musicas.media.process", simulate_search), \
                  patch("builtins.input", return_value="n"):
                 self.assertEqual(main(["find", "-f", str(source), "-dl", "1"]), 0)
             self.assertEqual(queries, list(expected))
@@ -69,9 +70,9 @@ class CommandTests(unittest.TestCase):
                 stdout.write(json.dumps({"entries": entries}).encode())
 
             with patch("pathlib.Path.cwd", return_value=root), patch("sys.stdin.isatty", return_value=False), \
-                 patch("remessa_musicas.cli.shutil.which", return_value="/usr/bin/yt-dlp"), \
-                 patch("remessa_musicas.cli.process", simulate_search), \
-                 patch("remessa_musicas.cli.check_tools", return_value=True), \
+                 patch("remessa_musicas.media.shutil.which", return_value="/usr/bin/yt-dlp"), \
+                 patch("remessa_musicas.media.process", simulate_search), \
+                 patch("remessa_musicas.media.check_tools", return_value=True), \
                  patch("remessa_musicas.cli.execute_batch", return_value=True) as download, \
                  patch("sys.stdout", new_callable=io.StringIO) as output, \
                  patch("builtins.input", side_effect=["9", "2", "0", ""]):
@@ -108,9 +109,9 @@ class CommandTests(unittest.TestCase):
                 stdout.write(json.dumps({"entries": entries}).encode("utf-8"))
 
             with patch("pathlib.Path.cwd", return_value=root), patch("sys.stdin.isatty", return_value=True), \
-                 patch("remessa_musicas.cli.shutil.which", return_value="/usr/bin/yt-dlp"), \
-                 patch("remessa_musicas.cli.process", simulate_search), \
-                 patch("remessa_musicas.cli.check_tools", return_value=True), \
+                 patch("remessa_musicas.media.shutil.which", return_value="/usr/bin/yt-dlp"), \
+                 patch("remessa_musicas.media.process", simulate_search), \
+                 patch("remessa_musicas.media.check_tools", return_value=True), \
                  patch("remessa_musicas.cli.execute_batch", return_value=True) as download, \
                  patch("builtins.input", side_effect=["64", "", ""]) as prompts:
                 self.assertEqual(main(["find", "-f", str(source), "-de", str(root)]), 0)
@@ -135,9 +136,9 @@ class CommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             rows = [{"nome": "Canção", "url": "https://youtu.be/MoreViews01"}]
             with patch("pathlib.Path.cwd", return_value=Path(temp)), patch("sys.stdin.isatty", return_value=False), \
-                 patch("remessa_musicas.cli.shutil.which", return_value="/usr/bin/yt-dlp"), \
+                 patch("remessa_musicas.media.shutil.which", return_value="/usr/bin/yt-dlp"), \
                  patch("remessa_musicas.cli.search_songs", return_value=rows), \
-                 patch("remessa_musicas.cli.check_tools", return_value=True), \
+                 patch("remessa_musicas.media.check_tools", return_value=True), \
                  patch("remessa_musicas.cli.execute_batch", return_value=True) as download:
                 with patch("builtins.input", side_effect=["Canção", "n"]):
                     self.assertEqual(main(["find"]), 0)
@@ -176,7 +177,7 @@ class CommandTests(unittest.TestCase):
                         cover_commands.append(command)
                     Path(command[-1]).write_bytes(b"mp3")
 
-            with patch("pathlib.Path.cwd", return_value=root), patch("remessa_musicas.cli.check_tools", return_value=True), patch("remessa_musicas.cli.process", fake_process), patch("sys.stdin.isatty", return_value=False):
+            with patch("pathlib.Path.cwd", return_value=root), patch("remessa_musicas.media.check_tools", return_value=True), patch("remessa_musicas.media.process", fake_process), patch("sys.stdin.isatty", return_value=False):
                 self.assertEqual(main(["add", "-f", str(source), "-de", str(destination), "-y"]), 1)
                 saved = root / "downloads" / "retomada.json"
                 [pending] = json.loads(saved.read_text())["items"]
@@ -200,7 +201,7 @@ class CommandTests(unittest.TestCase):
             audio.write_bytes(b"audio")
             (album / "Faixa.txt").write_text("conservar")
             (album / "Outra.mp3").write_bytes(b"outra")
-            with patch("builtins.input", side_effect=["Álbum", "Faixa", "n"]), patch("remessa_musicas.cli.check_tools") as tools:
+            with patch("builtins.input", side_effect=["Álbum", "Faixa", "n"]), patch("remessa_musicas.media.check_tools") as tools:
                 self.assertEqual(main(["rm", "-de", temp]), 0)
                 self.assertTrue(audio.exists())
                 tools.assert_not_called()
@@ -275,7 +276,7 @@ class CommandTests(unittest.TestCase):
     # Rejeita as flags substituídas sem iniciar qualquer operação.
     def test_removed_flags_are_rejected(self):
         for argv in (["-d", "lista.yaml"], ["--download", "lista.yaml"], ["add", "-dir", "lista.csv"]):
-            with patch("sys.stderr", new_callable=io.StringIO), patch("remessa_musicas.cli.check_tools") as tools:
+            with patch("sys.stderr", new_callable=io.StringIO), patch("remessa_musicas.media.check_tools") as tools:
                 with self.assertRaises(SystemExit) as error:
                     main(argv)
                 self.assertEqual(error.exception.code, 2)
@@ -321,7 +322,7 @@ class CommandTests(unittest.TestCase):
                                (["add", "--destinaton", "audio"], "--destination"),
                                (["--validte=lista.yaml"], "--validate"),
                                (["-v"], "esperado um argumento")):
-            with self.subTest(argv=argv), patch("sys.stderr", new_callable=io.StringIO) as output, patch("remessa_musicas.cli.check_tools") as tools:
+            with self.subTest(argv=argv), patch("sys.stderr", new_callable=io.StringIO) as output, patch("remessa_musicas.media.check_tools") as tools:
                 with self.assertRaises(SystemExit) as error:
                     main(argv)
                 self.assertEqual(error.exception.code, 2)
@@ -361,7 +362,7 @@ class CommandTests(unittest.TestCase):
                     self.assertTrue((audio / "Álbum" / "3 - Válida - Artista desconhecido.mp3").exists())
                 return next(answers)
 
-            with patch("pathlib.Path.cwd", return_value=root), patch("sys.stdin.isatty", return_value=False), patch("remessa_musicas.cli.check_tools", return_value=True), patch("remessa_musicas.cli.process", simulate), patch("builtins.input", side_effect=respond):
+            with patch("pathlib.Path.cwd", return_value=root), patch("sys.stdin.isatty", return_value=False), patch("remessa_musicas.media.check_tools", return_value=True), patch("remessa_musicas.media.process", simulate), patch("builtins.input", side_effect=respond):
                 self.assertEqual(main(["add", "-f", str(source), "-de", str(audio)]), 1)
             queue = root / "downloads" / "retomada.json"
             self.assertEqual([item["name"] for item in json.loads(queue.read_text())["items"]], ["Demorada"])
@@ -376,7 +377,7 @@ class CommandTests(unittest.TestCase):
             async def fake_execute(*args):
                 return True
 
-            with patch("builtins.input", side_effect=lambda _: next(values)), patch("remessa_musicas.cli.check_tools", return_value=True), patch("remessa_musicas.cli.execute_with_loading", side_effect=fake_execute) as run:
+            with patch("builtins.input", side_effect=lambda _: next(values)), patch("remessa_musicas.media.check_tools", return_value=True), patch("remessa_musicas.cli.execute_with_loading", side_effect=fake_execute) as run:
                 self.assertEqual(main(["add", "-de", temp]), 0)
             manifest, destination, resume, logs = run.call_args.args
             self.assertEqual(manifest["songs"][0]["album"], "Meu álbum")
@@ -393,7 +394,7 @@ class CommandTests(unittest.TestCase):
             async def fake_execute(*args):
                 return True
 
-            with patch("remessa_musicas.cli.check_tools", return_value=True), patch("remessa_musicas.cli.execute_with_loading", side_effect=fake_execute) as run, patch("builtins.input", return_value="s"):
+            with patch("remessa_musicas.media.check_tools", return_value=True), patch("remessa_musicas.cli.execute_with_loading", side_effect=fake_execute) as run, patch("builtins.input", return_value="s"):
                 self.assertEqual(main(["add", "-f", str(path)]), 0)
             self.assertEqual(run.call_args.args[0]["albums"], ["Álbum 1", "Álbum 2"])
 
@@ -415,7 +416,7 @@ class CommandTests(unittest.TestCase):
 
     # Garante que validar não exige ferramentas de download instaladas.
     def test_validation_without_external_tools(self):
-        with patch("remessa_musicas.cli.check_tools") as tools:
+        with patch("remessa_musicas.media.check_tools") as tools:
             self.assertEqual(main(["-v", "exemplos/remessa.yaml"]), 0)
             tools.assert_not_called()
 
@@ -537,7 +538,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 children.append(child)
                 return child
 
-            with patch("remessa_musicas.cli.DOWNLOAD_TIMEOUT", 0.1), patch("remessa_musicas.cli.asyncio.create_subprocess_exec", side_effect=start):
+            with patch("remessa_musicas.media.DOWNLOAD_TIMEOUT", 0.1), patch("remessa_musicas.media.asyncio.create_subprocess_exec", side_effect=start):
                 with self.assertRaises(DownloadTimeout):
                     await process(["yt-dlp", "https://youtu.be/GoodLink001"], log)
             self.assertIsNotNone(children[0].returncode)
@@ -597,7 +598,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     active.remove(tool)
 
-            with patch("remessa_musicas.cli.process", fake_process):
+            with patch("remessa_musicas.media.process", fake_process):
                 self.assertTrue(await execute(manifest, root / "audio", False, root / "logs"))
             self.assertTrue(overlapping.is_set())
 
@@ -640,7 +641,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                     raise OSError(errno.EXDEV, "Invalid cross-device link")
                 original_replace(source, destination)
 
-            with patch("remessa_musicas.cli.process", fake_process), patch("remessa_musicas.cli.os.replace", side_effect=different_volumes):
+            with patch("remessa_musicas.media.process", fake_process), patch("remessa_musicas.cli.os.replace", side_effect=different_volumes):
                 result = await run_song(song, manifest, audio, asyncio.Semaphore(1), asyncio.Semaphore(1), logs)
             self.assertEqual(result["status"], "concluido")
             self.assertEqual((audio / "teste" / "musics1.mp3").read_bytes(), b"mp3")
@@ -658,7 +659,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 Path(command[command.index("-o") + 1].replace("%(ext)s", "webm")).write_bytes(b"audio")
                 log.write_text("processado")
 
-            with patch("remessa_musicas.cli.process", fake_process):
+            with patch("remessa_musicas.media.process", fake_process):
                 result = await run_song(song, manifest, audio, asyncio.Semaphore(1), asyncio.Semaphore(1), logs)
             self.assertEqual(result["status"], "concluido")
             self.assertTrue((audio / "Lote" / "Exemplo.webm").exists())
@@ -759,7 +760,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 return {"status": "concluido", "album": song["album"], "file": song["name"] + ".mp3"}
 
             # main executa seu próprio loop; roda em thread para testar o comando real.
-            with patch("remessa_musicas.cli.run_song", succeed), patch("remessa_musicas.cli.check_tools", return_value=True), patch("pathlib.Path.cwd", return_value=root):
+            with patch("remessa_musicas.cli.run_song", succeed), patch("remessa_musicas.media.check_tools", return_value=True), patch("pathlib.Path.cwd", return_value=root):
                 (root / "downloads").mkdir()
                 default_queue = root / "downloads" / "retomada.json"
                 queue.replace(default_queue)

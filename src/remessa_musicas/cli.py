@@ -11,8 +11,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import signal
-import subprocess
 import sys
 import tempfile
 import time
@@ -20,6 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 import yaml
 
+from . import media
 from .metadata import clean_title, indexed_name, track_names
 from .search import clean_search_query, ranked_videos, read_search_tracks, search_words
 from .terminal import create_progress, loading_indicator, log_message, print_message, prompt_input
@@ -27,15 +26,9 @@ from .terminal import create_progress, loading_indicator, log_message, print_mes
 
 FORMATS = {"mp3", "m4a", "opus", "original"}
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "music.youtube.com"}
-METADATA_TIMEOUT = 45
-DOWNLOAD_TIMEOUT = 300
 SEARCH_LIMIT = 15
 DEFAULT_DOWNLOADS = 5
 DEFAULT_CONVERSIONS = 2
-
-
-class DownloadTimeout(RuntimeError):
-    """O yt-dlp excedeu o prazo da etapa em execução."""
 
 
 # Valida apenas se a quantidade de tarefas é um inteiro positivo.
@@ -285,59 +278,11 @@ def read_song_list(path: Path, *, allow_invalid_links=False):
     return manifest_from_rows(rows, allow_invalid_links=allow_invalid_links)
 
 
-# Verifica as ferramentas externas necessárias ao processamento.
-def check_tools():
-    missing = []
-    for name in ("yt-dlp", "ffmpeg", "ffprobe"):
-        binary = shutil.which(name)
-        if not binary:
-            missing.append(name)
-            print_message(f"{name}: ausente")
-            continue
-        result = subprocess.run([binary, "--version" if name == "yt-dlp" else "-version"], capture_output=True, text=True, timeout=10)
-        print_message(f"{name}: {result.stdout.splitlines()[0] if result.stdout else 'versão desconhecida'}")
-    runtimes = [name for name in ("deno", "node", "bun", "qjs") if shutil.which(name)]
-    print_message("runtime JavaScript: " + (", ".join(runtimes) if runtimes else "ausente; suporte YouTube pode falhar"))
-    return not missing
-
-
 # Grava o relatório substituindo o arquivo anterior atomicamente.
 def write_state(path: Path, data: dict):
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
-
-
-# Executa uma ferramenta externa e encerra o processo se a tarefa for cancelada.
-async def process(command: list[str], log: Path, *, stdout=None):
-    timeout = None
-    if command[0] == "yt-dlp":
-        timeout = METADATA_TIMEOUT if "--skip-download" in command or "--flat-playlist" in command else DOWNLOAD_TIMEOUT
-        command = [command[0], "--socket-timeout", "20", *command[1:]]
-    with log.open("ab") as output:
-        separate_group = timeout is not None and os.name == "posix"
-        proc = await asyncio.create_subprocess_exec(
-            *command, stdout=stdout if stdout is not None else output,
-            stderr=output if stdout is not None else asyncio.subprocess.STDOUT, start_new_session=separate_group
-        )
-        try:
-            code = await asyncio.wait_for(proc.wait(), timeout)
-        except (asyncio.CancelledError, TimeoutError) as exc:
-            try:
-                if separate_group:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                else:
-                    proc.kill()
-            except ProcessLookupError:
-                pass
-            await proc.wait()
-            if isinstance(exc, TimeoutError):
-                message = f"yt-dlp excedeu o prazo de {timeout} s; consulte {log}"
-                output.write(f"\n{message}\n".encode())
-                raise DownloadTimeout(message) from exc
-            raise
-    if code:
-        raise RuntimeError(f"{Path(command[0]).name} terminou com código {code}; consulte {log}")
 
 
 # Registra a etapa atual para refletir o uso real das filas na barra de progresso.
@@ -377,9 +322,9 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                         command = ["yt-dlp", "--ignore-config", "--no-playlist", "--skip-download", "--write-info-json", "-o", str(temp / "metadata.%(ext)s")]
                         if manifest["format"] == "mp3":
                             command.append("--write-thumbnail")
-                        await process([*command, song["url"]], log)
+                        await media.process([*command, song["url"]], log)
                     except (OSError, RuntimeError) as exc:
-                        timed_out = isinstance(exc, DownloadTimeout)
+                        timed_out = isinstance(exc, media.DownloadTimeout)
                         log_message(f"[{status_name}] consulta incompleta: {exc}", file=sys.stderr)
                     try:
                         info = json.loads((temp / "metadata.info.json").read_text(encoding="utf-8"))
@@ -402,7 +347,7 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                 log_message(f"[{name}] download (tentativa {attempt})")
                 async with download_limit:
                     song_stage(manifest, song, "download")
-                    await process(["yt-dlp", "--ignore-config", "--no-playlist", "--no-overwrites", "--concurrent-fragments", "1", "-f", "bestaudio/best", "-o", str(temp / "audio.%(ext)s"), song["url"]], log)
+                    await media.process(["yt-dlp", "--ignore-config", "--no-playlist", "--no-overwrites", "--concurrent-fragments", "1", "-f", "bestaudio/best", "-o", str(temp / "audio.%(ext)s"), song["url"]], log)
                 song_stage(manifest, song, "fila")
                 candidates = [p for p in temp.glob("audio.*") if p.is_file() and not p.name.endswith((".part", ".ytdl")) and p.stat().st_size > 0]
                 if len(candidates) != 1:
@@ -423,11 +368,11 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                     else:
                         codec = {"mp3": "libmp3lame", "m4a": "aac", "opus": "libopus"}[fmt]
                         id3 = ["-id3v2_version", "3"] if tags and fmt == "mp3" else []
-                        await process(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-threads", "1", "-filter_threads", "1", "-i", str(source), "-vn", "-map", "0:a:0", "-c:a", codec, "-threads", "1", "-b:a", f"{manifest['quality']}k", *tags, *id3, str(staging)], log)
+                        await media.process(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-threads", "1", "-filter_threads", "1", "-i", str(source), "-vn", "-map", "0:a:0", "-c:a", codec, "-threads", "1", "-b:a", f"{manifest['quality']}k", *tags, *id3, str(staging)], log)
                         if not staging.is_file() or not staging.stat().st_size:
                             raise RuntimeError("conversão não produziu arquivo válido")
                         if tags and fmt == "mp3":
-                            staging = await attach_cover(staging, temp, log)
+                            staging = await media.attach_cover(staging, temp, log)
                     # Copia primeiro para o mesmo volume do destino; o rename final é atômico.
                     with tempfile.TemporaryDirectory(prefix=".musics-", dir=album_destination) as publish_dir:
                         local_staging = Path(publish_dir) / target.name
@@ -443,36 +388,11 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                 song_stage(manifest, song, "fila")
                 error = str(exc)
                 log_message(f"[{name}] falha: {error}", file=sys.stderr)
-                if not isinstance(exc, DownloadTimeout) and attempt < manifest["config"]["attempts"] and not (album_destination / (name + ("." + manifest["format"] if manifest["format"] != "original" else ""))).exists():
+                if not isinstance(exc, media.DownloadTimeout) and attempt < manifest["config"]["attempts"] and not (album_destination / (name + ("." + manifest["format"] if manifest["format"] != "original" else ""))).exists():
                     await asyncio.sleep(manifest["config"]["delay"] * attempt)
                     continue
                 return {"status": "falhou", "error": error, "attempts": attempt,
                         "repair_link": downloading, "title": title}
-
-
-# Incorpora a miniatura como capa do MP3, mantendo o áudio se a imagem falhar.
-async def attach_cover(audio, temp, log):
-    picture = next((path for path in sorted(temp.glob("metadata.*"))
-                    if path.suffix.casefold() in {".jpg", ".jpeg", ".png", ".webp", ".avif"}), None)
-    if picture is None:
-        return audio
-    cover = temp / "capa.jpg"
-    covered = temp / "com-capa.mp3"
-    try:
-        ffmpeg = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
-        # O limite de um quadro vale só para gerar a imagem. No MP3 ele corta o áudio.
-        await process([*ffmpeg, "-threads", "1", "-i", str(picture), "-map", "0:v:0",
-                       "-c:v", "mjpeg", "-frames:v", "1", "-threads:v", "1",
-                       "-update", "1", str(cover)], log)
-        await process([*ffmpeg, "-i", str(audio), "-i", str(cover),
-                       "-map", "0:a:0", "-map", "1:v:0", "-c", "copy",
-                       "-map_metadata", "0", "-disposition:v", "attached_pic",
-                       "-metadata:s:v", "comment=Cover (front)", "-id3v2_version", "3", str(covered)], log)
-        if covered.is_file() and covered.stat().st_size:
-            return covered
-    except (OSError, RuntimeError) as exc:
-        log_message(f"Aviso: não foi possível incorporar a capa: {exc}", file=sys.stderr)
-    return audio
 
 
 # Usa o primeiro índice livre de cada álbum e preserva as reservas das pendências.
@@ -672,7 +592,7 @@ def resume_queue(args):
     if not items:
         print_message("Nenhuma música pendente para retomar.")
         return 0
-    if not check_tools():
+    if not media.check_tools():
         return 1
     if not args.yes:
         if prompt_input(f"Retomar {len(items)} música(s)? [s/N] ").strip().casefold() not in {"s", "sim"}:
@@ -975,7 +895,7 @@ def add_songs(argv):
     manifest["_auto_names"] = True
     destination = args.destination.expanduser() if args.destination else music_directory()
     print_message(f"Remessa: {len(manifest['albums'])} álbum(ns), {len(manifest['songs'])} música(s) | destino: {destination}")
-    if not check_tools():
+    if not media.check_tools():
         return 1
     if args.file is not None and not args.yes and prompt_input("Você tem autorização para baixar esses itens e deseja continuar? [s/N] ").strip().casefold() not in {"s", "sim"}:
         print_message("Cancelado.")
@@ -1005,7 +925,7 @@ async def search_songs(names, log, concurrency, *, review=False):
         async with limit:
             try:
                 with tempfile.TemporaryFile() as output:
-                    await process(["yt-dlp", "--ignore-config", "--flat-playlist", "--dump-single-json",
+                    await media.process(["yt-dlp", "--ignore-config", "--flat-playlist", "--dump-single-json",
                                    f"ytsearch{SEARCH_LIMIT}:{query}"], log, stdout=output)
                     output.seek(0)
                     payload = json.load(output)
@@ -1135,7 +1055,7 @@ def find_songs(argv):
     if output is None:
         album = safe_name(prompt_input("Nome do álbum: ").strip())
         found = [{**row, "album": album} for row in found]
-    if not check_tools():
+    if not media.check_tools():
         return 1
     manifest = manifest_from_rows([(row["album"], clean_search_name(row["nome"]), row["url"]) for row in found])
     manifest["_auto_names"] = True
@@ -1344,7 +1264,7 @@ def main(argv=None):
         parser.error("use -r -f [ARQUIVO]")
     try:
         if args.diagnose:
-            return 0 if check_tools() else 1
+            return 0 if media.check_tools() else 1
         if args.resume is True and (not args.file or Path(args.file).suffix.casefold() == ".json"):
             return resume_queue(args)
         manifest_path = Path(args.file).expanduser() if args.file else args.validate or args.resume
@@ -1354,7 +1274,7 @@ def main(argv=None):
         print_message(f"Remessa: {len(manifest['albums'])} álbuns, {len(manifest['songs'])} músicas | {manifest['format']} | destino: {destination}")
         if args.validate:
             return 0
-        if not check_tools():
+        if not media.check_tools():
             return 1
         if not args.yes and prompt_input("Você tem autorização para baixar esses itens e deseja continuar? [s/N] ").strip().casefold() not in {"s", "sim"}:
             print_message("Cancelado.")
