@@ -559,7 +559,7 @@ def update_app(argv):
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
     parser.parse_args(argv)
 
-    script = Path.home() / "Programas" / "MusicDownloads" / "atualizar.sh"
+    script = Path.home() / "Programas" / "MusicDownloads" / "scripts" / "atualizar.sh"
     if not script.is_file():
         raise FileNotFoundError(f"script de atualização não encontrado: {script}")
     result = subprocess.run(["bash", str(script)], check=False)
