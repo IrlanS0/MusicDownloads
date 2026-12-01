@@ -9,7 +9,7 @@ import sys
 import time
 
 
-# Escreve uma mensagem preservando o fluxo e o comportamento de flush.
+# Escreve uma mensagem na saída escolhida e pode liberá-la imediatamente.
 def print_message(message, *, file=None, flush=False):
     print(message, file=file, flush=flush)
 
@@ -19,7 +19,7 @@ def prompt_input(prompt):
     return input(prompt)
 
 
-# Limpa a linha da animação antes de escrever uma mensagem em português.
+# Limpa a linha da animação no terminal interativo e escreve a mensagem.
 def log_message(message, *, file=None, flush=True):
     if sys.stderr.isatty() and os.environ.get("TERM") != "dumb":
         sys.stderr.write("\r\033[2K")
@@ -66,7 +66,7 @@ async def animate_loading(progress=None):
         await asyncio.sleep(0.1)
 
 
-# Mantém a animação ativa no terminal e garante sua limpeza ao terminar.
+# Anima o progresso no terminal interativo e restaura o cursor ao sair.
 @asynccontextmanager
 async def loading_indicator(progress=None):
     interactive = sys.stderr.isatty() and os.environ.get("TERM") != "dumb"

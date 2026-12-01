@@ -40,7 +40,7 @@ from .tracks.removal import read_removal_list, removal_targets
 from .tracks.search import clean_search_name, read_search_tracks, search_songs, selected_video, write_search_results
 
 
-# Lê a escolha do usuário, usando o valor sugerido ao pressionar Enter.
+# Obtém um limite de concorrência pela flag, pelo terminal ou pelo valor padrão.
 def ask_concurrency(label, value, default, yes):
     if value is not None:
         return positive_concurrency(value, label)
@@ -54,7 +54,7 @@ def ask_concurrency(label, value, default, yes):
     return default
 
 
-# Solicita a concorrência no terminal ou aplica flags e valores padrão sem interação.
+# Define e exibe os limites de downloads e conversões da remessa.
 def choose_concurrency(manifest, args):
     for field, label in (("downloads", "Downloads simultâneos"), ("conversions", "Conversões simultâneas")):
         manifest["config"][field] = ask_concurrency(
@@ -232,7 +232,7 @@ async def execute_batch(groups, *, offer_repair):
     return not unresolved
 
 
-# Conserva a pendência quando a entrada do terminal é encerrada.
+# Lê a resposta de correção ou retorna uma string vazia ao fim da entrada.
 def read_repair_answer(prompt):
     try:
         return prompt_input(prompt).strip()
@@ -254,7 +254,7 @@ async def execute_with_loading(manifest, destination, resume, logs):
     return await execute_with_loading(retry_manifest, destination, True, logs) and not other_failures
 
 
-# Solicita os títulos após a consulta da retomada, com o cursor já restaurado.
+# Pede os títulos ausentes e registra as respostas na fila de retomada.
 def collect_manual_titles(manifest, destination, logs):
     path = manifest.get("_retry_file", Path.cwd() / "downloads" / "retomada.json")
     queue = read_retry_queue(path)
@@ -327,12 +327,12 @@ class PortugueseParser(argparse.ArgumentParser):
     def format_usage(self):
         return super().format_usage().replace("usage:", "Uso:", 1)
 
-    # Traduz o cabeçalho da ajuda sem alterar os comandos.
+    # Traduz o rótulo de uso no texto completo da ajuda.
     def format_help(self):
         return super().format_help().replace("usage:", "Uso:", 1)
 
 
-# Define as flags em inglês e suas descrições em português.
+# Configura as opções de diagnóstico, validação e retomada da CLI.
 def build_parser():
     parser = PortugueseParser(prog="musics", add_help=False, allow_abbrev=False,
                               description="Baixa e organiza remessas de áudio.",
@@ -352,7 +352,7 @@ def build_parser():
     return parser
 
 
-# Define as opções para cadastrar uma faixa ou importar uma lista de faixas.
+# Configura os argumentos do subcomando add, find ou rm.
 def build_add_parser(command="add"):
     descriptions = {"rm": "Remove músicas da biblioteca.",
                     "add": "Adiciona uma música ou importa uma lista de músicas.",
@@ -415,7 +415,7 @@ def read_input_file(path):
     return read_manifest(path, allow_invalid_links=True)
 
 
-# Permite ouvir a versão pelo link e escolher antes de gravar o CSV ou baixar.
+# Apresenta os vídeos encontrados e registra as escolhas e as faixas puladas.
 def review_search_results(rows):
     for index, row in enumerate(rows):
         matches = row.pop("_matches", [])
@@ -514,7 +514,7 @@ def find_songs(argv):
     return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=not args.yes)) else 1
 
 
-# Localiza apenas áudios solicitados, mostra o plano e remove após confirmação.
+# Localiza e exibe os áudios solicitados e os remove com confirmação ou com a flag -y.
 def remove_songs(argv):
     args = build_add_parser("rm").parse_args(argv)
     if args.file is None:
