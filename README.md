@@ -2,7 +2,7 @@
 
 Aplicativo de terminal para organizar remessas de áudio de conteúdo que você pode baixar. Uma URL acessível não garante autorização de uso ou sucesso do download. Respeite os direitos do titular e os termos da plataforma.
 
-[Comandos e flags](#comandos-e-flags) · [Instalação](#instalação-ubuntulinux) · [Formatos de entrada](#uso) · [Concorrência na prática](#concorrência-na-prática) · [Roteiro de estudo](#roteiro-de-estudo)
+[Comandos e flags](#comandos-e-flags) · [Instalação](#instalação-ubuntulinux) · [Formatos de entrada](#uso) · [Concorrência na prática](#concorrência-na-prática) · [Roteiro de estudo](#roteiro-de-estudo) · [Como contribuir](#como-contribuir)
 
 ## Comandos e flags
 
@@ -299,3 +299,33 @@ time musics add -f lista.csv -dl 5 -c 2 -de "$(mktemp -d)" -y
 ```
 
 Como exercício, mantenha `-c 1` e varie só `-dl`. Depois, faça o inverso. Se aumentar `-dl` encher a fila de conversão sem reduzir o tempo total, a conversão é uma candidata a gargalo. Se as falhas começarem a subir com `-dl`, confira os logs e compare com uma execução com menos downloads ativos.
+
+## Como contribuir
+
+1. No GitHub, crie um fork do `IrlanS0/MusicDownloads` na sua conta. [Criar um fork](https://github.com/IrlanS0/MusicDownloads/fork)
+2. Clone o seu fork e crie uma branch para a mudança. Substitua `SEU_USUARIO` pelo seu nome de usuário no GitHub.
+
+   ```bash
+   git clone https://github.com/SEU_USUARIO/MusicDownloads.git
+   cd MusicDownloads
+   git switch -c minha-contribuicao
+   ```
+
+3. Faça as alterações e rode os testes em um ambiente virtual com Python 3.11 ou superior.
+
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   python -m pip install -e .
+   python -m unittest discover -s tests
+   ```
+
+4. Adicione ao commit os arquivos que você alterou e envie a branch para o seu fork. Ajuste o caminho e a mensagem do exemplo.
+
+   ```bash
+   git add -- caminho/do/arquivo
+   git commit -m "Descreve a mudança"
+   git push -u origin minha-contribuicao
+   ```
+
+5. No GitHub, abra um **pull request** da branch do seu fork para a branch `main` de `IrlanS0/MusicDownloads`. Explique o que mudou, por quê e como você testou. Se houver uma issue relacionada, inclua o número para facilitar a revisão.
