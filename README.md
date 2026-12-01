@@ -87,8 +87,6 @@ pipx runpip remessa-musicas install --upgrade "yt-dlp[default]"
 yt-dlp --version
 ```
 
-Para atualizar o projeto a partir dos arquivos locais, execute `pipx install --force --include-deps .` novamente após obter a versão desejada do código.
-
 Como alternativa, se preferir manter o executável do yt-dlp instalado separadamente, use os comandos abaixo **em vez** da instalação com `--include-deps`:
 
 ```bash
@@ -102,6 +100,22 @@ Nessa alternativa, atualize o executável com `pipx upgrade yt-dlp`. Evite mistu
 O extra `[default]` inclui as dependências Python recomendadas pelo yt-dlp, incluindo os componentes EJS; `ffmpeg`/`ffprobe` e o runtime JavaScript precisam ser instalados separadamente. Se o runtime for Node em vez de Deno, configure-o conforme a [documentação oficial de EJS](https://github.com/yt-dlp/yt-dlp/wiki/EJS).
 
 Referências: [instalação oficial do yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Installation) e [exposição de comandos das dependências pelo pipx](https://pipx.pypa.io/stable/how-to/expose-apps.html).
+
+### Atualizar pelo GitHub
+
+Se você instalou o aplicativo a partir de um clone com `pipx install --include-deps .`, execute na raiz do clone:
+
+```bash
+./atualizar.sh
+```
+
+O script atualiza a branch atual a partir da branch remota configurada, usando `git pull --ff-only`, e reinstala o aplicativo e suas dependências com pipx. Rode sem `sudo`. Se houver alterações locais em arquivos versionados ou se as branches tiverem divergido, a atualização para antes da instalação. Se a instalação falhar, você pode executar o script novamente para tentar reinstalar o checkout já atualizado.
+
+### Distribuir pelo APT no Ubuntu
+
+Para instalar com `apt install remessa-musicas` e receber novas versões via `apt upgrade`, o projeto precisa publicar um pacote Debian versionado em um repositório APT assinado, como um PPA no Launchpad. Um arquivo `.deb` avulso pode ser instalado com `sudo apt install ./remessa-musicas.deb`, mas as atualizações pelo APT dependem de um repositório configurado que publique as versões seguintes.
+
+O empacotamento pode usar `debhelper` e `pybuild` para instalar os comandos `music` e `musics`. As dependências devem ser declaradas no pacote e verificadas por versão do Ubuntu, em especial Python 3.11+ e o yt-dlp recente exigido pelo projeto. Cada release precisa incrementar a versão do pacote para que o APT ofereça a atualização.
 
 ## Uso
 
