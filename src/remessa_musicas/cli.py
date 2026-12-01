@@ -13,8 +13,17 @@ import sys
 
 import yaml
 
-from . import media
-from .manifest import (
+from .processing import media
+from .processing.pipeline import execute
+from .processing.state import (
+    manifest_from_retry,
+    pending_identity,
+    read_retry_queue,
+    retry_entry,
+    write_state,
+)
+from .terminal import create_progress, loading_indicator, log_message, print_message, prompt_input
+from .tracks.manifest import (
     DEFAULT_DOWNLOADS,
     manifest_from_rows,
     positive_concurrency,
@@ -26,18 +35,9 @@ from .manifest import (
     validate_video_link,
     video_identity,
 )
-from .metadata import track_names
-from .pipeline import execute
-from .removal import read_removal_list, removal_targets
-from .search import clean_search_name, read_search_tracks, search_songs, selected_video, write_search_results
-from .state import (
-    manifest_from_retry,
-    pending_identity,
-    read_retry_queue,
-    retry_entry,
-    write_state,
-)
-from .terminal import create_progress, loading_indicator, log_message, print_message, prompt_input
+from .tracks.metadata import track_names
+from .tracks.removal import read_removal_list, removal_targets
+from .tracks.search import clean_search_name, read_search_tracks, search_songs, selected_video, write_search_results
 
 
 # Lê a escolha do usuário, usando o valor sugerido ao pressionar Enter.
@@ -559,7 +559,7 @@ def update_app(argv):
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
     parser.parse_args(argv)
 
-    script = Path.home() / "Programas" / "MusicDownloads" / "scripts" / "atualizar.sh"
+    script = Path.home() / "Programas" / "MusicDownloads" / "atualizar.sh"
     if not script.is_file():
         raise FileNotFoundError(f"script de atualização não encontrado: {script}")
     result = subprocess.run(["bash", str(script)], check=False)

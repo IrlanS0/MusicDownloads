@@ -7,7 +7,7 @@ import re
 import shutil
 import sys
 
-from .manifest import DEFAULT_CONVERSIONS, DEFAULT_DOWNLOADS, integer, song_key, validate_manifest
+from ..tracks.manifest import DEFAULT_CONVERSIONS, DEFAULT_DOWNLOADS, integer, song_key, validate_manifest
 
 
 # Grava o relatório substituindo o arquivo anterior atomicamente.

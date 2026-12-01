@@ -10,10 +10,10 @@ import sys
 import tempfile
 import unicodedata
 
-from . import media
+from ..processing import media
 from .manifest import safe_name
 from .metadata import clean_title, search_basename
-from .terminal import log_message
+from ..terminal import log_message
 
 
 SEARCH_LIMIT = 15
