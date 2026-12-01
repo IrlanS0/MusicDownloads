@@ -123,7 +123,7 @@ def ranked_videos(query, entries, *, review=False):
     return (matches + alternatives)[:SEARCH_LIMIT]
 
 
-# Mantém apenas os campos exportáveis da opção escolhida.
+# Registra o link, o título e as visualizações do vídeo escolhido.
 def selected_video(row, match):
     fields = {field: match[field] for field in ("url", "titulo_encontrado", "visualizacoes")}
     return {**row, **fields, "status": "encontrada"}
@@ -138,6 +138,7 @@ def clean_search_name(name):
 async def search_songs(names, log, concurrency, *, review=False):
     limit = asyncio.Semaphore(concurrency)
 
+    # Busca uma faixa no YouTube e devolve a seleção ou as opções para revisão.
     async def search_one(name):
         row = {"nome": name, "url": "", "titulo_encontrado": "", "visualizacoes": "",
                "status": "não encontrada"}

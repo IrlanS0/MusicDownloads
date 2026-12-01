@@ -54,7 +54,7 @@ def split_feature(value):
     return value[:tail.start()].rstrip() + remainder, feature
 
 
-# Usa os créditos para identificar o artista em qualquer lado do título do vídeo.
+# Extrai o título e o artista dos metadados do vídeo ou do nome informado.
 def track_names(info, fallback):
     video = clean_title(info.get("title"))
     artists = info.get("artists")
@@ -102,7 +102,7 @@ def track_names(info, fallback):
     return title, artist or "Artista desconhecido"
 
 
-# Limita cada parte para manter o nome completo compatível com sistemas de arquivos.
+# Monta o nome de arquivo com índice, título e artista em um formato seguro.
 def indexed_name(index, title, artist):
     parts = []
     for value, limit in ((title, 130), (artist, 90)):

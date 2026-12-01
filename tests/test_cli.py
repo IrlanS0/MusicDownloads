@@ -36,6 +36,7 @@ class CommandTests(unittest.TestCase):
             }
             queries = []
 
+            # Registra a consulta limpa e devolve o vídeo esperado para cada faixa.
             async def simulate_search(command, log, *, stdout):
                 query = command[-1].split(":", 1)[1]
                 queries.append(query)
@@ -64,6 +65,7 @@ class CommandTests(unittest.TestCase):
             source = root / "escolhas.txt"
             source.write_text("Canção\nOutra faixa\n", encoding="utf-8")
 
+            # Simula versões ao vivo e de estúdio com números de visualizações diferentes.
             async def simulate_search(command, log, *, stdout):
                 name = command[-1].split(":", 1)[1]
                 entries = [
@@ -101,6 +103,7 @@ class CommandTests(unittest.TestCase):
             source = root / "lista.txt"
             source.write_text("Artista - Primeira faixa\nBanda - Segunda faixa\n", encoding="utf-8")
 
+            # Oferece resultados suficientes para testar o limite, as duplicatas e a exclusão de transmissões.
             async def simulate_search(command, log, *, stdout):
                 prefix, query = command[-1].split(":", 1)
                 self.assertEqual(prefix, "ytsearch15")
@@ -140,6 +143,7 @@ class CommandTests(unittest.TestCase):
             source.write_text("nome,album\nBanda - Cancao Azul,Para o carro\nBanda - Canção Verde,\nFaixa ausente,Outro álbum\n", encoding="utf-8")
             output = root / "minhas_find.csv"
 
+            # Simula resultados com artistas, títulos e popularidades diferentes para testar a ordem.
             async def simulate_search(command, log, *, stdout):
                 entries = [
                     {"id": "Another0001", "title": "Outra - Canção Azul", "view_count": 90_000},
@@ -199,6 +203,7 @@ class CommandTests(unittest.TestCase):
             lookups = []
             cover_commands = []
 
+            # Simula a consulta de metadados, o download e a conversão com capa.
             async def fake_process(command, log):
                 if "--write-info-json" in command:
                     lookups.append(command[-1])
@@ -385,6 +390,7 @@ class CommandTests(unittest.TestCase):
             audio = root / "audio"
             timed_out = []
 
+            # Simula downloads válidos, uma expiração de prazo e a conversão do áudio.
             async def simulate(command, log):
                 if "--skip-download" in command:
                     self.assertNotIn("/results?", command[-1])
@@ -398,6 +404,7 @@ class CommandTests(unittest.TestCase):
 
             answers = iter(["s", "s", "https://youtu.be/GoodLink001", "https://youtu.be/NewLink0001", ""])
 
+            # Fornece as respostas e verifica se a faixa válida já foi salva ao pedir correções.
             def respond(prompt):
                 if "Corrigir links" in prompt:
                     self.assertTrue((audio / "Álbum" / "3 - Válida - Artista desconhecido.mp3").exists())
@@ -415,6 +422,7 @@ class CommandTests(unittest.TestCase):
     def test_add_single(self):
         with tempfile.TemporaryDirectory() as temp:
             values = iter(["Meu álbum", "https://youtu.be/Example0001"])
+            # Simula o sucesso do processamento da faixa cadastrada no terminal.
             async def fake_execute(*args):
                 return True
 
@@ -432,6 +440,7 @@ class CommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "lista.csv"
             path.write_text("album,nome,url\nÁlbum 1,Faixa 1,https://youtu.be/OneVideo001\nÁlbum 2,Faixa 2,https://youtu.be/TwoVideo001\n", encoding="utf-8")
+            # Simula o sucesso do processamento da remessa importada do CSV.
             async def fake_execute(*args):
                 return True
 
@@ -494,6 +503,7 @@ class ManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "linha 1"):
                 read_song_list(path)
 
+    # Confirma que o Linux usa a pasta de músicas definida em XDG_MUSIC_DIR.
     def test_music_directory_linux_xdg(self):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
@@ -502,6 +512,7 @@ class ManifestTests(unittest.TestCase):
             with patch("pathlib.Path.home", return_value=home), patch("sys.platform", "linux"):
                 self.assertEqual(music_directory(), home / "Músicas")
 
+    # Verifica se a limpeza mantém as três sessões mais recentes e preserva o relatório.
     def test_prune_keeps_three_latest_sessions_and_state(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -516,6 +527,7 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(sorted(path.name for path in sessions.iterdir()), ["2", "3", "4"])
             self.assertTrue((root / "resultado.json").exists())
 
+    # Verifica a rejeição de caminhos inseguros e do formato antigo, além do descarte de nomes repetidos.
     def test_rejects_path_traversal_and_duplicate_names(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "remessa.yaml"
@@ -532,6 +544,7 @@ class ManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "formato antigo"):
                 read_manifest(path)
 
+    # Confirma que faixas com o mesmo nome em álbuns diferentes recebem chaves distintas.
     def test_two_albums_allow_same_song_name_and_have_distinct_keys(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "remessa.yaml"
@@ -574,6 +587,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             spawn = asyncio.create_subprocess_exec
             children = []
 
+            # Inicia um subprocesso demorado para que o teste verifique se ele é encerrado.
             async def start(*command, **options):
                 child = await spawn(sys.executable, "-c", "import time; time.sleep(30)", **options)
                 children.append(child)
@@ -622,6 +636,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             active = set()
             overlapping = asyncio.Event()
 
+            # Simula as duas ferramentas e registra quando download e conversão rodam juntos.
             async def fake_process(command, log):
                 tool = command[0]
                 self.assertNotIn(tool, active)
@@ -660,6 +675,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             manifest["_retry_file"] = retry_path
             stages = {}
 
+            # Cria o arquivo de áudio esperado sem chamar o yt-dlp.
             async def fake_process(command, log):
                 output = command[command.index("-o") + 1].replace("%(ext)s", "webm")
                 Path(output).write_bytes(b"audio")
@@ -682,6 +698,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             manifest["_retry_file"] = root / "retomada.json"
             called = []
 
+            # Registra a faixa processada e simula uma falha de conexão.
             async def fail(song, *args, **kwargs):
                 called.append(song["name"])
                 return {"status": "falhou", "error": "sem conexão", "repair_link": True}
@@ -701,12 +718,14 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             manifest = {"format": "mp3", "quality": 192, "config": {"attempts": 1, "delay": 0}}
             original_replace = os.replace
 
+            # Gera arquivos fictícios para as etapas de download e conversão.
             async def fake_process(command, log):
                 if command[0] == "yt-dlp":
                     Path(command[command.index("-o") + 1].replace("%(ext)s", "webm")).write_bytes(b"audio")
                 else:
                     Path(command[-1]).write_bytes(b"mp3")
 
+            # Simula o erro de mover um arquivo entre volumes sem uma cópia intermediária.
             def different_volumes(source, destination):
                 if Path(destination).parent == audio / "teste" and Path(source).parent.parent != audio / "teste":
                     raise OSError(errno.EXDEV, "Invalid cross-device link")
@@ -718,6 +737,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((audio / "teste" / "musics1.mp3").read_bytes(), b"mp3")
             self.assertFalse(list((audio / "teste").glob(".musics-*")))
 
+    # Confirma que o áudio e o log são gravados em diretórios separados.
     async def test_audio_and_logs_use_separate_directories(self):
         with tempfile.TemporaryDirectory() as temp:
             audio = Path(temp) / "Músicas"
@@ -726,6 +746,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             song = {"album": "Lote", "name": "Exemplo", "url": "https://youtu.be/Example0001", "key": "faixa"}
             manifest = {"format": "original", "config": {"attempts": 1, "delay": 0}}
 
+            # Grava o áudio fictício e uma mensagem no arquivo de log.
             async def fake_process(command, log):
                 Path(command[command.index("-o") + 1].replace("%(ext)s", "webm")).write_bytes(b"audio")
                 log.write_text("processado")
@@ -781,6 +802,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                     raise asyncio.CancelledError
         self.assertTrue(terminal.getvalue().endswith("\r\033[2K"))
 
+    # Confirma que a retomada reaproveita faixas concluídas e refaz as que perderam o arquivo.
     async def test_completion_and_resume(self):
         with tempfile.TemporaryDirectory() as temp:
             dest = Path(temp)
@@ -788,6 +810,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             manifest = {"songs": songs, "config": {"downloads": 5, "conversions": 2}, "_retry_file": dest / "retomada.json"}
             called = []
 
+            # Registra a chamada, grava um MP3 fictício e retorna o resultado da faixa.
             async def fake_run(song, config, destination, dl_limit, cv_limit, logs, *, stages=None):
                 called.append(song["album"])
                 await asyncio.sleep(0.01 if song["album"] == "um" else 0)
@@ -817,6 +840,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             manifest = read_song_list(source)
             manifest["_retry_file"] = queue
 
+            # Simula uma falha de conexão que deve permanecer na fila de retomada.
             async def fail(song, *args, **kwargs):
                 return {"status": "falhou", "error": "sem conexão", "repair_link": True}
 
@@ -824,6 +848,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(await execute(manifest, root / "audio", False, root / "logs"))
             self.assertEqual(len(json.loads(queue.read_text())["items"]), 2)
 
+            # Cria o áudio e confirma a conclusão da faixa retomada.
             async def succeed(song, manifest, destination, *args, **kwargs):
                 folder = destination / song["album"]
                 folder.mkdir(exist_ok=True)

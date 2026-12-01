@@ -51,7 +51,7 @@ def validate_video_link(url):
         raise ValueError("informe um link HTTPS direto de um vídeo do YouTube, com ID de 11 caracteres")
 
 
-# Mantém a identidade da faixa quando seu link é corrigido.
+# Gera uma chave estável para a faixa a partir do álbum, do nome e do link.
 def song_key(album, name, url):
     return hashlib.sha256((album + "\0" + name + "\0" + url).encode()).hexdigest()[:16]
 

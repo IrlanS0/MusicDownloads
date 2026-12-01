@@ -80,7 +80,7 @@ def removal_history(base):
     return history
 
 
-# Compara nomes de arquivo antigos e novos sem descartar qualificadores como "(Ao vivo)".
+# Gera variantes do nome do arquivo para localizar a faixa, preservando a versão.
 def removal_names(stem):
     unnumbered = re.sub(r"^[0-9]+ - ", "", stem)
     title, separator, artist = unnumbered.rpartition(" - ")
