@@ -26,13 +26,13 @@ from .terminal import log_message
 
 
 # Registra a etapa atual para refletir o uso real das filas na barra de progresso.
-def song_stage(manifest, song, stage):
-    if "_progress" in manifest:
-        manifest["_progress"]["states"][song["key"]] = stage
+def song_stage(stages, song, stage):
+    if stages is not None:
+        stages[song["key"]] = stage
 
 
 # Baixa e converte uma faixa, respeitando limites e novas tentativas.
-async def run_song(song, manifest, destination, download_limit, convert_limit, logs=None):
+async def run_song(song, manifest, destination, download_limit, convert_limit, logs=None, *, stages=None):
     try:
         validate_video_link(song["url"])
     except ValueError as exc:
@@ -57,7 +57,7 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
             if not song.get("manual_name"):
                 log_message(f"[{status_name}] consultando informações no YouTube")
                 async with download_limit:
-                    song_stage(manifest, song, "download")
+                    song_stage(stages, song, "download")
                     try:
                         command = ["yt-dlp", "--ignore-config", "--no-playlist", "--skip-download", "--write-info-json", "-o", str(temp / "metadata.%(ext)s")]
                         if manifest["format"] == "mp3":
@@ -70,7 +70,7 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                         info = json.loads((temp / "metadata.info.json").read_text(encoding="utf-8"))
                     except (OSError, ValueError):
                         pass
-                song_stage(manifest, song, "fila")
+                song_stage(stages, song, "fila")
             if timed_out and not info:
                 return {"status": "falhou", "error": "tempo limite da consulta ao YouTube", "repair_link": True}
             title, artist = track_names(info if isinstance(info, dict) else {}, song.get("manual_name") or name)
@@ -86,16 +86,16 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
             try:
                 log_message(f"[{name}] download (tentativa {attempt})")
                 async with download_limit:
-                    song_stage(manifest, song, "download")
+                    song_stage(stages, song, "download")
                     await media.process(["yt-dlp", "--ignore-config", "--no-playlist", "--no-overwrites", "--concurrent-fragments", "1", "-f", "bestaudio/best", "-o", str(temp / "audio.%(ext)s"), song["url"]], log)
-                song_stage(manifest, song, "fila")
+                song_stage(stages, song, "fila")
                 candidates = [p for p in temp.glob("audio.*") if p.is_file() and not p.name.endswith((".part", ".ytdl")) and p.stat().st_size > 0]
                 if len(candidates) != 1:
                     raise RuntimeError("download não produziu exatamente um arquivo de áudio")
                 source = candidates[0]
                 downloading = False
                 async with convert_limit:
-                    song_stage(manifest, song, "conversao")
+                    song_stage(stages, song, "conversao")
                     log_message(f"[{name}] conversão")
                     fmt = manifest["format"]
                     extension = source.suffix if fmt == "original" else "." + fmt
@@ -125,7 +125,7 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
             except asyncio.CancelledError:
                 raise
             except (OSError, RuntimeError) as exc:
-                song_stage(manifest, song, "fila")
+                song_stage(stages, song, "fila")
                 error = str(exc)
                 log_message(f"[{name}] falha: {error}", file=sys.stderr)
                 if not isinstance(exc, media.DownloadTimeout) and attempt < manifest["config"]["attempts"] and not (album_destination / (name + ("." + manifest["format"] if manifest["format"] != "original" else ""))).exists():
@@ -136,7 +136,7 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
 
 
 # Coordena as tarefas concorrentes, a retomada e a persistência dos resultados.
-async def execute(manifest, destination, resume, logs=None):
+async def execute(manifest, destination, resume, logs=None, *, stages=None):
     destination.mkdir(parents=True, exist_ok=True)
     logs = logs or destination
     logs.mkdir(parents=True, exist_ok=True)
@@ -161,8 +161,9 @@ async def execute(manifest, destination, resume, logs=None):
         indexed = {song["key"]: song for song in assign_indexes(with_previous_index + new_songs, queue, destination, logs, state)}
         songs = [indexed.get(song["key"], song) for song in songs]
     manifest = {**manifest, "songs": songs}
-    if "_progress" in manifest:
-        manifest["_progress"]["states"] = {song["key"]: "fila" for song in songs}
+    if stages is not None:
+        stages.clear()
+        stages.update({song["key"]: "fila" for song in songs})
     ignored_entries = [retry_entry(song, manifest, destination, logs) for song in ignored]
     queue["items"] = [item for item in queue["items"] if item not in ignored_entries]
     entries = [retry_entry(song, manifest, destination, logs) for song in manifest["songs"]]
@@ -178,11 +179,11 @@ async def execute(manifest, destination, resume, logs=None):
         previous = state.get(song["key"])
         if resume and completed_song(song, previous, destination):
             log_message(f"[{song['name'] or previous['file']}] já concluído")
-            song_stage(manifest, song, "concluido")
+            song_stage(stages, song, "concluido")
             queue["items"].remove(retry_entry(song, manifest, destination, logs))
             write_state(retry_path, queue)
             continue
-        tasks.append(asyncio.create_task(named_task(song, manifest, destination, dl_limit, cv_limit, session)))
+        tasks.append(asyncio.create_task(named_task(song, manifest, destination, dl_limit, cv_limit, session, stages)))
     try:
         for future in asyncio.as_completed(tasks):
             song, result = await future
@@ -191,7 +192,7 @@ async def execute(manifest, destination, resume, logs=None):
             if result["status"] == "concluido":
                 result.update(source_url=song["url"], source_name=song["name"], destination=str(destination.resolve()))
             state[song["key"]] = result
-            song_stage(manifest, song, result["status"])
+            song_stage(stages, song, result["status"])
             write_state(state_path, state)
             if result["status"] == "concluido":
                 queue["items"].remove(retry_entry(song, manifest, destination, logs))
@@ -212,5 +213,11 @@ async def execute(manifest, destination, resume, logs=None):
 
 
 # Associa o resultado assíncrono à faixa que o produziu.
-async def named_task(song, manifest, destination, dl_limit, cv_limit, logs):
-    return song, await run_song(song, manifest, destination, dl_limit, cv_limit, logs)
+async def named_task(song, manifest, destination, dl_limit, cv_limit, logs, stages):
+    try:
+        result = await run_song(song, manifest, destination, dl_limit, cv_limit, logs, stages=stages)
+    except OSError as exc:
+        name = song["name"] or song["url"]
+        log_message(f"[{name}] falha: {exc}", file=sys.stderr)
+        result = {"status": "falhou", "error": str(exc)}
+    return song, result
