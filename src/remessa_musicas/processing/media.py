@@ -8,7 +8,7 @@ import signal
 import subprocess
 import sys
 
-from .terminal import log_message, print_message
+from ..terminal import log_message, print_message
 
 
 METADATA_TIMEOUT = 45

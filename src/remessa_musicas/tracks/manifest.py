@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 import yaml
 
-from .terminal import log_message
+from ..terminal import log_message
 
 
 FORMATS = {"mp3", "m4a", "opus", "original"}

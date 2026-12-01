@@ -11,8 +11,8 @@ import tempfile
 import time
 
 from . import media
-from .manifest import unique_song_links, validate_video_link
-from .metadata import indexed_name, track_names
+from ..tracks.manifest import unique_song_links, validate_video_link
+from ..tracks.metadata import indexed_name, track_names
 from .state import (
     assign_indexes,
     completed_song,
@@ -22,7 +22,7 @@ from .state import (
     retry_entry,
     write_state,
 )
-from .terminal import log_message
+from ..terminal import log_message
 
 
 # Registra a etapa atual para refletir o uso real das filas na barra de progresso.

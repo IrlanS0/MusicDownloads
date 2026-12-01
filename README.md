@@ -110,13 +110,13 @@ Com o clone em `~/Programas/MusicDownloads`, atualize o aplicativo de qualquer d
 musics update
 ```
 
-Se sua instalação ainda não reconhece o comando, execute uma vez o atalho de compatibilidade na raiz do clone:
+Se sua instalação ainda não reconhece o comando, execute uma vez:
 
 ```bash
 bash ~/Programas/MusicDownloads/atualizar.sh
 ```
 
-O comando chama `scripts/atualizar.sh`, que executa `git pull --ff-only` na branch configurada no clone e reinstala o aplicativo e suas dependências com pipx. Rode sem `sudo`. Se houver alterações locais em arquivos versionados ou se as branches tiverem divergido, a atualização para antes da instalação. Se a instalação falhar, execute o comando novamente para tentar reinstalar o checkout já atualizado. Em clones em outro caminho, você pode chamar `./scripts/atualizar.sh` diretamente na raiz do clone.
+O comando chama `atualizar.sh`, que executa `git pull --ff-only` na branch configurada no clone e reinstala o aplicativo e suas dependências com pipx. Rode sem `sudo`. Se houver alterações locais em arquivos versionados ou se as branches tiverem divergido, a atualização para antes da instalação. Se a instalação falhar, execute o comando novamente para tentar reinstalar o checkout já atualizado. Em clones em outro caminho, você pode chamar `./atualizar.sh` diretamente na raiz do clone.
 
 ### Distribuir pelo APT no Ubuntu
 
@@ -282,7 +282,7 @@ Durante o processamento, a barra mostra `D` e `C`, com as tarefas ativas em cada
 | Corrotinas e tarefas | `execute` usa `create_task` para iniciar cada faixa e `as_completed` para registrar os resultados conforme terminam. | [Corrotinas e tarefas](https://docs.python.org/3.11/library/asyncio-task.html) |
 | Limites de concorrência | `run_song` espera uma vaga no semáforo de download ou de conversão. `search_songs` limita as buscas da mesma forma. | [Semáforos no asyncio](https://docs.python.org/3.11/library/asyncio-sync.html#semaphore) |
 | Processos externos e cancelamento | `process` aguarda cada subprocesso. Ao cancelar a tarefa ou atingir o prazo, encerra o processo e libera a vaga. | [Subprocessos assíncronos](https://docs.python.org/3.11/library/asyncio-subprocess.html) |
-| Ordem estável com tarefas concorrentes | `assign_indexes` reserva os índices antes da execução. Faixas resolvidas em momentos diferentes preservam a numeração atribuída. | [Código da CLI](src/remessa_musicas/cli.py) |
+| Ordem estável com tarefas concorrentes | `assign_indexes` reserva os índices antes da execução. Faixas resolvidas em momentos diferentes preservam a numeração atribuída. | [Reserva de índices](src/remessa_musicas/processing/state.py) |
 
 Com `-dl 1 -c 1`, o download de uma faixa e a conversão de outra ainda podem ocorrer ao mesmo tempo. Use o teste abaixo para observar essa sobreposição com processos simulados, sem rede. Execute na raiz do repositório em um ambiente Python com as dependências do projeto instaladas.
 

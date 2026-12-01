@@ -11,7 +11,7 @@ import yaml
 from .manifest import safe_name, song_key, video_identity
 from .metadata import clean_title
 from .search import search_words
-from .terminal import print_message
+from ..terminal import print_message
 
 
 # Lê a identidade da faixa e, quando existir, o título encontrado na busca.
