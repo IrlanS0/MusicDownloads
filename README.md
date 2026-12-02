@@ -122,41 +122,7 @@ bash ~/Programas/MusicDownloads/atualizar.sh
 
 O comando chama `atualizar.sh`, que executa `git pull --ff-only` na branch configurada no clone e reinstala o aplicativo e suas dependências com pipx. Rode sem `sudo`. Se houver alterações locais em arquivos versionados ou se as branches tiverem divergido, a atualização para antes da instalação. Se a instalação falhar, execute o comando novamente para tentar reinstalar o checkout já atualizado. Em clones em outro caminho, execute `./atualizar.sh` na raiz do clone. O script também aceita `./atualizar.sh --details`.
 
-### Distribuir pelo APT no Ubuntu
-
-Para instalar com `apt install remessa-musicas` e receber novas versões via `apt upgrade`, o projeto precisa publicar um pacote Debian versionado em um repositório APT assinado, como um PPA no Launchpad. Um arquivo `.deb` avulso pode ser instalado com `sudo apt install ./remessa-musicas.deb`, mas as atualizações pelo APT dependem de um repositório configurado que publique as versões seguintes.
-
-O empacotamento pode usar `debhelper` e `pybuild` para instalar os comandos `music` e `musics`. As dependências devem ser declaradas no pacote e verificadas por versão do Ubuntu, em especial Python 3.11+ e o yt-dlp recente exigido pelo projeto. Cada release precisa incrementar a versão do pacote para que o APT ofereça a atualização.
-
 ## Uso
-
-Edite uma cópia de `exemplos/remessa.yaml` e use:
-
-```yaml
-formato: "mp3"
-qualidade: 192
-albuns:
-  - nome: "Álbum 1"
-    musicas:
-      - nome: "Primeira faixa"
-        url: "https://www.youtube.com/watch?v=ID_1"
-      - nome: "Segunda faixa"
-        url: "https://www.youtube.com/watch?v=ID_2"
-  - nome: "Álbum 2"
-    musicas:
-      - nome: "Primeira faixa"
-        url: "https://www.youtube.com/watch?v=ID_3"
-```
-
-Cada álbum vira uma pasta na biblioteca de músicas. Nomes de faixas podem se repetir em álbuns diferentes; no mesmo álbum, apenas a primeira ocorrência é considerada. O formato anterior (`pasta` e `musicas` na raiz) deve ser convertido para `albuns`.
-
-Links repetidos no mesmo álbum também geram um aviso: somente a primeira faixa é considerada, mesmo que os nomes sejam diferentes. URLs `youtu.be`, `watch?v=`, `shorts`, `embed` e `live` que apontem para o mesmo vídeo são reconhecidas; parâmetros de playlist, rádio e tempo não criam uma faixa diferente. A verificação ocorre na leitura da lista e antes do download, inclusive após editar links na retomada. O mesmo vídeo pode aparecer em álbuns diferentes. Essa verificação considera a lista da execução, sem consultar um histórico global de downloads.
-
-```bash
-musics -v minha-remessa.yaml
-music add -f minha-remessa.yaml
-musics -r minha-remessa.yaml
-```
 
 ### Buscar músicas pelo nome
 
