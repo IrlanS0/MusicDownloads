@@ -7,6 +7,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from remessa_musicas.cli import main
+from remessa_musicas.tracks.manifest import read_song_list
 
 
 class AlbumSearchTests(unittest.TestCase):
@@ -54,11 +55,11 @@ class AlbumSearchTests(unittest.TestCase):
 
         with (
             patch("remessa_musicas.processing.media.process", side_effect=process_album) as process,
-            patch("builtins.input", return_value="2 é Demais") as prompt,
+            patch("builtins.input", side_effect=["2 é Demais", ""]) as prompt,
         ):
             self.assertEqual(main(["find", "album"]), 0)
 
-        prompt.assert_called_once()
+        self.assertEqual(prompt.call_count, 2)
         self.assertEqual(process.await_count, 2)
         self.download.assert_not_called()
         self.assertEqual(list(self.directory.rglob("*.csv")), [])
@@ -97,10 +98,59 @@ class AlbumSearchTests(unittest.TestCase):
 
         with (
             patch("remessa_musicas.processing.media.process", side_effect=process_album),
-            patch("builtins.input", return_value="Grupo Naquele Pique - 2 é Demais"),
+            patch("builtins.input", side_effect=["Grupo Naquele Pique - 2 é Demais", "0"]),
         ):
             self.assertEqual(main(["find", "album"]), 0)
         self.assertIn("https://www.youtube.com/watch?v=FaixaCerta1", self.stdout.getvalue())
+
+    # Encaminha o álbum ao pipeline com títulos repetidos e a ordem dos links preservada.
+    def test_downloads_album_with_requested_settings(self):
+        title = "2 É Demais"
+        destination = self.directory / "Músicas"
+        links = ["https://www.youtube.com/watch?v=Segunda0001", "https://www.youtube.com/watch?v=Primeira001"]
+        album = title, "https://www.youtube.com/playlist?list=OLAK5uy_album1234", [("Canção", url) for url in links]
+        with (
+            patch("remessa_musicas.cli.search_album", return_value=album),
+            patch("remessa_musicas.processing.media.check_tools", return_value=True),
+            patch("builtins.input", side_effect=[title, "3", "1"]),
+        ):
+            self.assertEqual(main(["find", "album", "-de", str(destination), "-dl", "3", "-c", "1"]), 0)
+
+        self.download.assert_awaited_once()
+        [(manifest, actual_destination, _)] = self.download.call_args.args[0]
+        self.assertEqual(actual_destination, destination)
+        self.assertEqual(manifest["albums"], [title])
+        self.assertEqual([song["url"] for song in manifest["songs"]], links)
+        self.assertEqual([song["name"] for song in manifest["songs"]], ["Canção", "Canção (2)"])
+        self.assertTrue(manifest["_auto_names"])
+        self.assertEqual((manifest["config"]["downloads"], manifest["config"]["conversions"]), (3, 1))
+        self.assertIn("Escolha 1, 2 ou 0.", self.stdout.getvalue())
+        self.assertEqual(list(self.directory.glob("*.csv")), [])
+
+    # Grava os links em um CSV importável sem baixar faixas ou substituir um arquivo anterior.
+    def test_saves_reusable_csv_without_overwriting(self):
+        title = "2 É Demais / Ao Vivo"
+        album_name = "2 É Demais _ Ao Vivo"
+        links = ["https://www.youtube.com/watch?v=Segunda0001", "https://www.youtube.com/watch?v=Primeira001"]
+        album = title, "https://www.youtube.com/playlist?list=OLAK5uy_album1234", list(zip(["Ao vivo", "Estúdio"], links))
+        original = self.directory / f"{album_name}_album.csv"
+        original.write_text("arquivo existente", encoding="utf-8")
+        with (
+            patch("remessa_musicas.cli.search_album", return_value=album),
+            patch("remessa_musicas.processing.media.check_tools") as check_tools,
+            patch("builtins.input", side_effect=[title, "2"]),
+        ):
+            self.assertEqual(main(["find", "album"]), 0)
+
+        path = self.directory / f"{album_name}_album-2.csv"
+        self.assertEqual(original.read_text(encoding="utf-8"), "arquivo existente")
+        manifest = read_song_list(path)
+        self.assertEqual(manifest["albums"], [album_name])
+        self.assertEqual([song["url"] for song in manifest["songs"]], links)
+        self.assertEqual([song["name"] for song in manifest["songs"]], ["Ao vivo", "Estúdio"])
+        self.assertIn(str(path), self.stdout.getvalue())
+        self.download.assert_not_called()
+        check_tools.assert_not_called()
 
     # Encerra com erro quando a consulta não devolve playlists.
     def test_reports_no_album_match(self):
