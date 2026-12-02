@@ -22,8 +22,9 @@ from .processing.state import (
     retry_entry,
     write_state,
 )
-from .terminal import create_progress, loading_indicator, log_message, print_message, prompt_input
-from .tracks.album import search_album
+from .processing.update import run_update_with_progress
+from .terminal import create_progress, loading_indicator, log_message, print_message, progress_supported, prompt_input
+from .tracks.album import album_rows, save_album_csv, search_album
 from .tracks.manifest import (
     DEFAULT_DOWNLOADS,
     manifest_from_rows,
@@ -243,7 +244,10 @@ def read_repair_answer(prompt):
 
 # Executa a remessa com animação de atividade no terminal interativo.
 async def execute_with_loading(manifest, destination, resume, logs):
-    progress = create_progress(manifest)
+    progress = create_progress(
+        (song["key"] for song in manifest["songs"]),
+        downloads=manifest["config"]["downloads"], conversions=manifest["config"]["conversions"],
+    )
     async with loading_indicator(progress):
         success = await execute(manifest, destination, resume, logs, stages=progress["states"])
     if success or not manifest.get("_ask_missing_name"):
@@ -453,15 +457,20 @@ def review_search_results(rows):
             print_message(f"Digite um número entre 0 e {len(matches)}.")
 
 
-# Solicita um álbum e mostra as faixas e os links da playlist encontrada.
+# Solicita um álbum, lista as faixas encontradas e permite baixá-las ou salvar os links.
 def find_album(argv):
     parser = PortugueseParser(
         prog="musics find album", add_help=False, allow_abbrev=False,
-        description="Busca um álbum no YouTube e lista os links das faixas.",
+        description="Busca um álbum no YouTube e oferece baixar as faixas ou salvar os links.",
     )
     parser._optionals.title = "Opções"
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
-    parser.parse_args(argv)
+    parser.add_argument("-de", "--destination", type=Path, metavar="PASTA",
+                        help="substitui a pasta de músicas padrão")
+    parser.add_argument("-dl", "--downloads", type=int, metavar="N", help="define downloads simultâneos")
+    parser.add_argument("-c", "--conversions", type=int, metavar="N", help="define conversões simultâneas")
+    parser.set_defaults(yes=False)
+    args = parser.parse_args(argv)
 
     query = prompt_input("Nome do álbum (ou Artista - Álbum): ").strip()
     if not search_words(query):
@@ -488,7 +497,34 @@ def find_album(argv):
         return 1
     for number, (name, link) in enumerate(tracks, 1):
         print_message(f"{number}. {name} — {link}")
-    return 0
+
+    print_message("\n1. Baixar todas as faixas\n2. Salvar links em CSV\n0. Sair")
+    while True:
+        try:
+            choice = prompt_input("Escolha uma opção [Enter = sair]: ").strip()
+        except EOFError:
+            return 0
+        if choice in {"", "0"}:
+            return 0
+        if choice in {"1", "2"}:
+            break
+        print_message("Escolha 1, 2 ou 0.")
+
+    rows = album_rows(title, tracks)
+    if choice == "2":
+        path = save_album_csv(Path.cwd(), rows)
+        print_message(f"Links salvos em: {path}")
+        return 0
+
+    if not media.check_tools():
+        return 1
+    manifest = manifest_from_rows(rows)
+    manifest["_auto_names"] = True
+    destination = args.destination.expanduser() if args.destination else music_directory()
+    logs = log.parent / f"album-{song_key(title, '', url)}"
+    print_message(f"Remessa: {len(manifest['songs'])} música(s) | destino: {destination}")
+    choose_concurrency(manifest, args)
+    return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=True)) else 1
 
 
 # Busca faixas por nome ou encaminha a consulta de um álbum inteiro.
@@ -608,8 +644,11 @@ def update_app(argv):
     command = ["bash", str(script)]
     if args.details:
         command.append("--details")
-    result = subprocess.run(command, check=False)
-    return result.returncode if result.returncode >= 0 else 128 - result.returncode
+    if args.details or not progress_supported():
+        code = subprocess.run(command, check=False).returncode
+    else:
+        code = asyncio.run(run_update_with_progress(command))
+    return code if code >= 0 else 128 - code
 
 
 # Interpreta os argumentos e encaminha a operação solicitada pelo usuário.

@@ -14,7 +14,7 @@ Aplicativo de terminal para organizar remessas de áudio de conteúdo que você 
 | Baixar por link | `musics add` | Pede o álbum e o link da faixa. |
 | Baixar uma lista | `musics add -f lista.csv` | Importa CSV, TXT ou YAML. |
 | Buscar pelo título | `musics find` | Pede o nome da faixa e oferece o download. |
-| Buscar faixas de um álbum | `musics find album` | Busca playlists públicas no YouTube e mostra o link de cada faixa. |
+| Buscar faixas de um álbum | `musics find album` | Lista as faixas e oferece baixá-las ou salvar os links em CSV. |
 | Buscar uma lista e escolher versões | `musics find -f lista.txt --review` | Permite comparar as versões no navegador e salva as escolhas em `lista_find.csv`. |
 | Retomar a primeira pendência | `musics -r` | Usa a primeira faixa da fila. |
 | Retomar a fila inteira | `musics -r -f` | Retoma as pendências em `downloads/retomada.json`. |
@@ -112,7 +112,7 @@ Com o clone em `~/Programas/MusicDownloads`, atualize o aplicativo de qualquer d
 musics update
 ```
 
-Em um terminal interativo, o comando mostra um indicador animado durante a atualização e uma mensagem curta quando ela termina com sucesso. Para acompanhar a saída do Git e do pipx em tempo real, use `musics update --details`.
+Em um terminal interativo, o comando usa a mesma barra roxa de progresso dos downloads. Ela chega a 50% quando o Git termina e a 100% quando o pipx conclui a instalação. Para acompanhar a saída do Git e do pipx em tempo real, use `musics update --details`.
 
 Se sua instalação ainda não reconhece o comando, execute uma vez:
 
@@ -183,6 +183,8 @@ musics find album
 ```
 
 Digite o nome do álbum, como `2 é Demais`. Use `Artista - Álbum` para refinar a busca. O comando procura playlists públicas no YouTube e lista no terminal as faixas disponíveis na ordem da playlist, com o link de cada vídeo para abrir no navegador.
+
+Depois da lista, escolha `1` para baixar as faixas disponíveis, `2` para salvar os links em um CSV na pasta atual ou `0` para sair. O CSV mantém a ordem das faixas e pode ser usado depois com `musics add -f`.
 
 ### Retomada de falhas e interrupções
 

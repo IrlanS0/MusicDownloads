@@ -28,6 +28,9 @@ fi
 run_update() {
     printf 'Atualizando o checkout a partir da branch remota configurada...\n'
     git pull --ff-only
+    if [[ "${MUSICS_UPDATE_PROGRESS:-}" == 1 ]]; then
+        printf 'musics-update:git\n' >&3
+    fi
 
     printf 'Instalando a versão atual do aplicativo com pipx...\n'
     pipx install --force --include-deps .
@@ -61,6 +64,7 @@ finish_update() {
 }
 
 if (( details )); then
+    unset MUSICS_UPDATE_PROGRESS
     run_update
     printf 'Atualização concluída. Confira a instalação com: musics -dg\n'
     exit 0
@@ -71,9 +75,9 @@ spinner_pid=
 trap 'finish_update "$?"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [[ -t 2 && "${TERM:-dumb}" != dumb ]]; then
+if [[ "${MUSICS_UPDATE_PROGRESS:-}" != 1 && -t 2 && "${TERM:-dumb}" != dumb ]]; then
     show_progress &
     spinner_pid=$!
 fi
 # Mantém a saída do terminal disponível para a limpeza após uma interrupção.
-( run_update ) >"$update_log" 2>&1
+( run_update ) 3>&1 >"$update_log" 2>&1

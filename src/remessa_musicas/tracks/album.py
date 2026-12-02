@@ -1,11 +1,13 @@
-"""Busca de álbuns e leitura das faixas de playlists públicas do YouTube."""
+"""Busca de álbuns e preparação das faixas de playlists públicas do YouTube."""
 
+import csv
+from itertools import count
 import re
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ..processing import media
 from .manifest import YOUTUBE_HOSTS
-from .search import SEARCH_LIMIT, contains_phrase, search_words
+from .search import SEARCH_LIMIT, clean_search_name, contains_phrase, search_words
 
 
 # Extrai o identificador de um link de playlist do YouTube.
@@ -75,3 +77,42 @@ async def search_album(query, log):
     title, url = selected
     entries = await media.read_youtube_entries(url, log)
     return title, url, playlist_tracks(entries)
+
+
+# Prepara as linhas na ordem da playlist e distingue faixas que têm o mesmo título.
+def album_rows(title, tracks):
+    album = clean_search_name(title).encode("utf-8")[:180].decode("utf-8", errors="ignore").rstrip(". ")
+    rows = []
+    names = set()
+    for name, url in tracks:
+        base = clean_search_name(name).rstrip(". ")
+        label = base
+        for number in count(2):
+            if label.casefold() not in names:
+                break
+            suffix = f" ({number})"
+            label = base[:160 - len(suffix)].rstrip(". ") + suffix
+        names.add(label.casefold())
+        rows.append((album, label, url))
+    return rows
+
+
+# Salva os links em um CSV aceito pelo comando add, preservando arquivos existentes.
+def save_album_csv(directory, rows):
+    album = rows[0][0]
+    for number in count(1):
+        suffix = f"-{number}" if number > 1 else ""
+        path = directory / f"{album}_album{suffix}.csv"
+        try:
+            output = path.open("x", encoding="utf-8", newline="")
+        except FileExistsError:
+            continue
+        try:
+            with output:
+                writer = csv.writer(output)
+                writer.writerow(("album", "nome", "url"))
+                writer.writerows(rows)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return path
