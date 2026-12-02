@@ -103,27 +103,31 @@ class AlbumSearchTests(unittest.TestCase):
             self.assertEqual(main(["find", "album"]), 0)
         self.assertIn("https://www.youtube.com/watch?v=FaixaCerta1", self.stdout.getvalue())
 
-    # Encaminha o álbum ao pipeline com títulos repetidos e a ordem dos links preservada.
+    # Encaminha as faixas ordenadas ao pipeline com limites definidos sem perguntas extras.
     def test_downloads_album_with_requested_settings(self):
         title = "2 É Demais"
         destination = self.directory / "Músicas"
         links = ["https://www.youtube.com/watch?v=Segunda0001", "https://www.youtube.com/watch?v=Primeira001"]
         album = title, "https://www.youtube.com/playlist?list=OLAK5uy_album1234", [("Canção", url) for url in links]
-        with (
-            patch("remessa_musicas.cli.search_album", return_value=album),
-            patch("remessa_musicas.processing.media.check_tools", return_value=True),
-            patch("builtins.input", side_effect=[title, "3", "1"]),
-        ):
-            self.assertEqual(main(["find", "album", "-de", str(destination), "-dl", "3", "-c", "1"]), 0)
-
-        self.download.assert_awaited_once()
-        [(manifest, actual_destination, _)] = self.download.call_args.args[0]
-        self.assertEqual(actual_destination, destination)
-        self.assertEqual(manifest["albums"], [title])
-        self.assertEqual([song["url"] for song in manifest["songs"]], links)
-        self.assertEqual([song["name"] for song in manifest["songs"]], ["Canção", "Canção (2)"])
-        self.assertTrue(manifest["_auto_names"])
-        self.assertEqual((manifest["config"]["downloads"], manifest["config"]["conversions"]), (3, 1))
+        for flags, expected in (([], (5, 2)), (["-dl", "3", "-c", "1"], (3, 1))):
+            self.download.reset_mock()
+            with (
+                self.subTest(flags=flags),
+                patch("remessa_musicas.cli.search_album", return_value=album),
+                patch("remessa_musicas.processing.media.check_tools", return_value=True),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("builtins.input", side_effect=[title, "3", "1"]) as prompts,
+            ):
+                self.assertEqual(main(["find", "album", "-de", str(destination), *flags]), 0)
+                self.assertEqual(prompts.call_count, 3)
+                self.download.assert_awaited_once()
+                [(manifest, actual_destination, _)] = self.download.call_args.args[0]
+                self.assertEqual(actual_destination, destination)
+                self.assertEqual(manifest["albums"], [title])
+                self.assertEqual([song["url"] for song in manifest["songs"]], links)
+                self.assertEqual([song["name"] for song in manifest["songs"]], ["Canção", "Canção (2)"])
+                self.assertTrue(manifest["_auto_names"])
+                self.assertEqual((manifest["config"]["downloads"], manifest["config"]["conversions"]), expected)
         self.assertIn("Escolha 1, 2 ou 0.", self.stdout.getvalue())
         self.assertEqual(list(self.directory.glob("*.csv")), [])
 

@@ -113,8 +113,8 @@ def validate_manifest(data: dict, *, allow_invalid_links=False) -> dict:
     if not isinstance(config, dict):
         raise ValueError("execucao deve ser um objeto")
     limits = {
-        "downloads": positive_concurrency(config.get("downloads_simultaneos", DEFAULT_DOWNLOADS), "downloads_simultaneos"),
-        "conversions": positive_concurrency(config.get("conversoes_simultaneas", DEFAULT_CONVERSIONS), "conversoes_simultaneas"),
+        "downloads": DEFAULT_DOWNLOADS,
+        "conversions": DEFAULT_CONVERSIONS,
         "attempts": integer(config.get("tentativas", 3), "tentativas", 1, 10),
         "delay": integer(config.get("intervalo_tentativas", 3), "intervalo_tentativas", 0, 60),
     }

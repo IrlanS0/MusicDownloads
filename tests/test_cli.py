@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from remessa_musicas.cli import build_parser, build_add_parser, main, music_directory, choose_concurrency
 from remessa_musicas.tracks.manifest import manifest_from_rows, read_manifest, read_song_list, song_key
@@ -19,6 +19,7 @@ from remessa_musicas.processing.pipeline import execute, run_song
 from remessa_musicas.processing.state import assign_indexes, prune_sessions, retry_entry
 from remessa_musicas.processing.media import DownloadTimeout, attach_cover, process
 from remessa_musicas.tracks.metadata import track_names
+from remessa_musicas.tracks.search import search_songs
 from remessa_musicas.terminal import loading_indicator, loading_line
 
 
@@ -135,7 +136,7 @@ class CommandTests(unittest.TestCase):
                 "https://www.youtube.com/watch?v=B0000000015",
             ])
 
-    # Verifica o ranking e o uso dos álbuns do CSV sem solicitá-los no terminal.
+    # Verifica o ranking, os álbuns do CSV e o limite padrão sem perguntas de concorrência.
     def test_find_batch_writes_csv_and_downloads_found_tracks(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -156,11 +157,13 @@ class CommandTests(unittest.TestCase):
             with patch("pathlib.Path.cwd", return_value=root), patch("sys.stdin.isatty", return_value=True), \
                  patch("remessa_musicas.processing.media.shutil.which", return_value="/usr/bin/yt-dlp"), \
                  patch("remessa_musicas.processing.media.process", simulate_search), \
+                 patch("remessa_musicas.cli.search_songs", wraps=search_songs) as search, \
                  patch("remessa_musicas.processing.media.check_tools", return_value=True), \
                  patch("remessa_musicas.cli.execute_batch", return_value=True) as download, \
-                 patch("builtins.input", side_effect=["64", "", ""]) as prompts:
+                 patch("builtins.input", side_effect=[""]) as prompts:
                 self.assertEqual(main(["find", "-f", str(source), "-de", str(root)]), 0)
-            self.assertTrue(all("Nome do álbum" not in call.args[0] for call in prompts.call_args_list))
+            prompts.assert_called_once_with("Baixar 2 faixa(s) encontrada(s)? [S/n] ")
+            search.assert_awaited_once_with(["Banda - Cancao Azul", "Banda - Canção Verde", "Faixa ausente"], ANY, 5, review=False)
             with output.open(encoding="utf-8", newline="") as file:
                 found, fallback, missing = csv.DictReader(file)
             self.assertEqual(found["url"], "https://www.youtube.com/watch?v=MoreViews01")
@@ -171,10 +174,35 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(missing["url"], "")
             [(manifest, destination, _)] = download.call_args.args[0]
             self.assertEqual(destination, root)
-            self.assertEqual(manifest["config"]["downloads"], 64)
+            self.assertEqual((manifest["config"]["downloads"], manifest["config"]["conversions"]), (5, 2))
             self.assertEqual([(song["album"], song["url"]) for song in manifest["songs"]],
                              [("Para o carro", found["url"]), ("minhas", fallback["url"])])
             self.assertEqual(read_song_list(output, allow_invalid_links=True)["songs"][0]["url"], found["url"])
+
+    # Aplica a flag de downloads tanto à busca por arquivo quanto à remessa encontrada.
+    def test_find_batch_applies_concurrency_flags(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "lista.txt"
+            source.write_text("Canção\nOutra faixa\n", encoding="utf-8")
+            rows = [
+                {"nome": "Canção", "url": "https://youtu.be/MoreViews01"},
+                {"nome": "Outra faixa", "url": "", "status": "não encontrada"},
+            ]
+            with (
+                patch("pathlib.Path.cwd", return_value=root),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("remessa_musicas.processing.media.shutil.which", return_value="/usr/bin/yt-dlp"),
+                patch("remessa_musicas.cli.search_songs", return_value=rows) as search,
+                patch("remessa_musicas.processing.media.check_tools", return_value=True),
+                patch("remessa_musicas.cli.execute_batch", return_value=True) as download,
+                patch("builtins.input", side_effect=["s"]) as prompts,
+            ):
+                self.assertEqual(main(["find", "-f", str(source), "-de", str(root), "-dl", "8", "-c", "3"]), 0)
+            prompts.assert_called_once_with("Baixar 1 faixa(s) encontrada(s)? [S/n] ")
+            search.assert_awaited_once_with(["Canção", "Outra faixa"], ANY, 8, review=False)
+            [(manifest, _, _)] = download.call_args.args[0]
+            self.assertEqual((manifest["config"]["downloads"], manifest["config"]["conversions"]), (8, 3))
 
     # Confere que a busca avulsa pede o álbum somente se o download for aceito.
     def test_find_single_decline_or_accept(self):
@@ -328,21 +356,44 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(error.exception.code, 2)
                 tools.assert_not_called()
 
-    # Verifica padrões e aceita limites positivos acima da quantidade de CPUs.
+    # Aplica os padrões ou as flags com limites positivos, sem consultar o terminal.
     def test_concurrency_choices(self):
         manifest = manifest_from_rows([("Álbum", "Faixa", "https://youtu.be/MoreViews01")])
-        self.assertEqual(manifest["config"]["downloads"], 5)
-        self.assertEqual(manifest["config"]["conversions"], 2)
-        args = SimpleNamespace(downloads=None, conversions=None, yes=False)
-        with patch("sys.stdin.isatty", return_value=True), patch("builtins.input", side_effect=["64", "0", "32"]), patch("sys.stderr", new_callable=io.StringIO):
-            choose_concurrency(manifest, args)
-        self.assertEqual((manifest["config"]["downloads"], manifest["config"]["conversions"]), (64, 32))
-        args.downloads, args.conversions = 128, 16
-        choose_concurrency(manifest, args)
-        self.assertEqual((manifest["config"]["downloads"], manifest["config"]["conversions"]), (128, 16))
-        args.downloads = 0
-        with self.assertRaises(ValueError):
-            choose_concurrency(manifest, args)
+        with patch("sys.stdin.isatty", return_value=True), patch("builtins.input") as prompts:
+            for downloads, conversions, expected in ((128, 16, (128, 16)), (None, None, (5, 2)),
+                                                      (7, None, (7, 2)), (None, 3, (5, 3))):
+                with self.subTest(downloads=downloads, conversions=conversions):
+                    args = SimpleNamespace(downloads=downloads, conversions=conversions, yes=False)
+                    choose_concurrency(manifest, args)
+                    self.assertEqual((manifest["config"]["downloads"], manifest["config"]["conversions"]), expected)
+            for downloads, conversions in ((0, None), (None, -1)):
+                with self.subTest(downloads=downloads, conversions=conversions), self.assertRaises(ValueError):
+                    choose_concurrency(manifest, SimpleNamespace(downloads=downloads, conversions=conversions, yes=False))
+        prompts.assert_not_called()
+
+    # Retoma uma fila antiga com os limites atuais e preserva as configurações de tentativas.
+    def test_resume_queue_ignores_legacy_concurrency(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            queue = root / "retomada.json"
+            manifest = manifest_from_rows([("Álbum", "Faixa", "https://youtu.be/MoreViews01")])
+            manifest["config"].update(downloads=9, conversions=4, attempts=7, delay=12)
+            item = retry_entry(manifest["songs"][0], manifest, root / "Músicas", root / "logs")
+            for flags, expected in (([], (5, 2)), (["-dl", "8", "-c", "3"], (8, 3))):
+                queue.write_text(json.dumps({"version": 1, "items": [item]}), encoding="utf-8")
+                with (
+                    self.subTest(flags=flags),
+                    patch("sys.stdin.isatty", return_value=True),
+                    patch("remessa_musicas.processing.media.check_tools", return_value=True),
+                    patch("remessa_musicas.cli.execute_batch", return_value=True) as download,
+                    patch("builtins.input", side_effect=["s"]) as prompts,
+                ):
+                    self.assertEqual(main(["-r", "-f", str(queue), *flags]), 0)
+                    prompts.assert_called_once_with("Retomar 1 música(s)? [s/N] ")
+                    [(resumed, _, _)] = download.call_args.args[0]
+                    config = resumed["config"]
+                    self.assertEqual((config["downloads"], config["conversions"]), expected)
+                    self.assertEqual((config["attempts"], config["delay"]), (7, 12))
 
     # Aceita variantes inequívocas sem alterar nomes de arquivos ou valores com sinais.
     def test_flag_spelling_variants(self):
@@ -472,6 +523,25 @@ class CommandTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
+    # Usa a configuração padrão ao ler limites antigos em um arquivo YAML.
+    def test_ignores_legacy_yaml_concurrency(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "remessa.yaml"
+            path.write_text(
+                "execucao:\n"
+                "  downloads_simultaneos: 9\n"
+                "  conversoes_simultaneas: 4\n"
+                "  tentativas: 7\n"
+                "  intervalo_tentativas: 12\n"
+                "albuns:\n"
+                "  - nome: Álbum\n"
+                "    musicas:\n"
+                "      - nome: Faixa\n"
+                "        url: https://youtu.be/MoreViews01\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(read_manifest(path)["config"], {"downloads": 5, "conversions": 2, "attempts": 7, "delay": 12})
+
     # Evita o mesmo vídeo no álbum, inclusive com URLs diferentes e parâmetros extras.
     def test_duplicate_video_links(self):
         rows = [("Álbum", "Primeira", "https://www.youtube.com/watch?v=AbC12345678&list=lista"),
