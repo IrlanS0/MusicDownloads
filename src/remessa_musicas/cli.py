@@ -599,12 +599,16 @@ def update_app(argv):
     )
     parser._optionals.title = "Opções"
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
-    parser.parse_args(argv)
+    parser.add_argument("--details", action="store_true", help="mostra a saída completa do Git e do pipx")
+    args = parser.parse_args(argv)
 
     script = Path.home() / "Programas" / "MusicDownloads" / "atualizar.sh"
     if not script.is_file():
         raise FileNotFoundError(f"script de atualização não encontrado: {script}")
-    result = subprocess.run(["bash", str(script)], check=False)
+    command = ["bash", str(script)]
+    if args.details:
+        command.append("--details")
+    result = subprocess.run(command, check=False)
     return result.returncode if result.returncode >= 0 else 128 - result.returncode
 
 
