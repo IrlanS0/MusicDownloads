@@ -28,6 +28,7 @@ Aplicativo de terminal para organizar remessas de áudio de conteúdo que você 
 | `-dl N` | `--downloads N` | Define quantos downloads podem rodar ao mesmo tempo. No `find`, limita também as buscas. |
 | `-c N` | `--conversions N` | Define quantas conversões podem rodar ao mesmo tempo. |
 | | `--review` | Em `find`, permite escolher a versão de cada faixa. |
+| | `--details` | Em `update`, exibe a saída do Git e do pipx em tempo real. |
 | `-y` | `--yes` | Confirma a operação automaticamente. Use com cuidado em `rm`. Não combina com `--review`. |
 | `-dg` · `-v` · `-r` | `--diagnose` · `--validate` · `--resume` | Formas longas das operações principais. |
 | `-h` | `--help` | Mostra a ajuda geral ou a do subcomando. |
@@ -111,13 +112,15 @@ Com o clone em `~/Programas/MusicDownloads`, atualize o aplicativo de qualquer d
 musics update
 ```
 
+Em um terminal interativo, o comando mostra um indicador animado durante a atualização e uma mensagem curta quando ela termina com sucesso. Para acompanhar a saída do Git e do pipx em tempo real, use `musics update --details`.
+
 Se sua instalação ainda não reconhece o comando, execute uma vez:
 
 ```bash
 bash ~/Programas/MusicDownloads/atualizar.sh
 ```
 
-O comando chama `atualizar.sh`, que executa `git pull --ff-only` na branch configurada no clone e reinstala o aplicativo e suas dependências com pipx. Rode sem `sudo`. Se houver alterações locais em arquivos versionados ou se as branches tiverem divergido, a atualização para antes da instalação. Se a instalação falhar, execute o comando novamente para tentar reinstalar o checkout já atualizado. Em clones em outro caminho, você pode chamar `./atualizar.sh` diretamente na raiz do clone.
+O comando chama `atualizar.sh`, que executa `git pull --ff-only` na branch configurada no clone e reinstala o aplicativo e suas dependências com pipx. Rode sem `sudo`. Se houver alterações locais em arquivos versionados ou se as branches tiverem divergido, a atualização para antes da instalação. Se a instalação falhar, execute o comando novamente para tentar reinstalar o checkout já atualizado. Em clones em outro caminho, execute `./atualizar.sh` na raiz do clone. O script também aceita `./atualizar.sh --details`.
 
 ### Distribuir pelo APT no Ubuntu
 
