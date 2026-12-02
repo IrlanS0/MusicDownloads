@@ -23,6 +23,7 @@ from .processing.state import (
     write_state,
 )
 from .terminal import create_progress, loading_indicator, log_message, print_message, prompt_input
+from .tracks.album import search_album
 from .tracks.manifest import (
     DEFAULT_DOWNLOADS,
     manifest_from_rows,
@@ -37,7 +38,7 @@ from .tracks.manifest import (
 )
 from .tracks.metadata import track_names
 from .tracks.removal import read_removal_list, removal_targets
-from .tracks.search import clean_search_name, read_search_tracks, search_songs, selected_video, write_search_results
+from .tracks.search import clean_search_name, read_search_tracks, search_songs, search_words, selected_video, write_search_results
 
 
 # Obtém um limite de concorrência pela flag, pelo terminal ou pelo valor padrão.
@@ -370,6 +371,7 @@ def build_add_parser(command="add"):
     confirmation.add_argument("-y", "--yes", action="store_true", help="confirma a operação sem perguntar")
     if command == "find":
         confirmation.add_argument("--review", action="store_true", help="permite conferir e escolher a versão de cada faixa")
+        parser.epilog = "Use musics find album para consultar as faixas de um álbum."
     downloads_help = {"rm": "ignorado na remoção, que é sequencial",
                       "find": "define buscas e downloads simultâneos",
                       "add": "define downloads simultâneos"}
@@ -451,8 +453,48 @@ def review_search_results(rows):
             print_message(f"Digite um número entre 0 e {len(matches)}.")
 
 
-# Busca um nome ou uma lista, salva o resultado e oferece baixar os vídeos encontrados.
+# Solicita um álbum e mostra as faixas e os links da playlist encontrada.
+def find_album(argv):
+    parser = PortugueseParser(
+        prog="musics find album", add_help=False, allow_abbrev=False,
+        description="Busca um álbum no YouTube e lista os links das faixas.",
+    )
+    parser._optionals.title = "Opções"
+    parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
+    parser.parse_args(argv)
+
+    query = prompt_input("Nome do álbum (ou Artista - Álbum): ").strip()
+    if not search_words(query):
+        raise ValueError("informe o nome do álbum")
+    if not shutil.which("yt-dlp"):
+        raise ValueError("yt-dlp não encontrado. Consulte 'musics -dg'.")
+    log = Path.cwd() / "downloads" / "find-album" / "busca.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    print_message(f"Buscando álbum no YouTube: {query}", flush=True)
+    try:
+        album = asyncio.run(search_album(query, log))
+    except RuntimeError as exc:
+        print_message(f"Falha na busca do álbum: {exc}", file=sys.stderr)
+        return 1
+    if album is None:
+        print_message(f"Nenhum álbum encontrado para {query!r}.")
+        return 1
+
+    title, url, tracks = album
+    print_message(f"Álbum encontrado: {title}")
+    print_message(url)
+    if not tracks:
+        print_message("Nenhuma faixa disponível nesta playlist.")
+        return 1
+    for number, (name, link) in enumerate(tracks, 1):
+        print_message(f"{number}. {name} — {link}")
+    return 0
+
+
+# Busca faixas por nome ou encaminha a consulta de um álbum inteiro.
 def find_songs(argv):
+    if argv[:1] == ["album"]:
+        return find_album(argv[1:])
     args = build_add_parser("find").parse_args(argv)
     output = None
     if args.file is None:

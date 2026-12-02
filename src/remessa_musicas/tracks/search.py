@@ -2,7 +2,6 @@
 
 import asyncio
 import csv
-import json
 import os
 from pathlib import Path
 import re
@@ -148,14 +147,8 @@ async def search_songs(names, log, concurrency, *, review=False):
             return row
         async with limit:
             try:
-                with tempfile.TemporaryFile() as output:
-                    await media.process(["yt-dlp", "--ignore-config", "--flat-playlist", "--dump-single-json",
-                                   f"ytsearch{SEARCH_LIMIT}:{query}"], log, stdout=output)
-                    output.seek(0)
-                    payload = json.load(output)
-                if not isinstance(payload, dict) or not isinstance(payload.get("entries"), list):
-                    raise ValueError("formato inesperado na resposta do yt-dlp")
-                matches = ranked_videos(name, payload["entries"], review=review)
+                entries = await media.read_youtube_entries(f"ytsearch{SEARCH_LIMIT}:{query}", log)
+                matches = ranked_videos(name, entries, review=review)
             except (OSError, ValueError, RuntimeError) as exc:
                 log_message(f"[{name}] falha na busca: {exc}", file=sys.stderr)
                 return {**row, "status": "erro na busca"}

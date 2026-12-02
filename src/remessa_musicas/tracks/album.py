@@ -1,0 +1,77 @@
+"""Busca de álbuns e leitura das faixas de playlists públicas do YouTube."""
+
+import re
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from ..processing import media
+from .manifest import YOUTUBE_HOSTS
+from .search import SEARCH_LIMIT, contains_phrase, search_words
+
+
+# Extrai o identificador de um link de playlist do YouTube.
+def youtube_playlist_id(url):
+    if not isinstance(url, str):
+        return None
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or parsed.netloc not in YOUTUBE_HOSTS or parsed.path != "/playlist":
+        return None
+    playlist_id = parse_qs(parsed.query).get("list", [""])[0]
+    return playlist_id if re.fullmatch(r"[A-Za-z0-9_-]+", playlist_id) else None
+
+
+# Prioriza o artista informado, o título exato e as playlists de lançamento.
+def select_album_playlist(query, entries):
+    terms = re.split(r"\s+[-–—]\s+", query, maxsplit=1)
+    album = search_words(terms[-1])
+    artist = search_words(terms[0]) if len(terms) == 2 else ""
+    candidates = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name = search_words(entry.get("title"))
+        if not contains_phrase(name, album):
+            continue
+        playlist_id = youtube_playlist_id(entry.get("url"))
+        if playlist_id is None:
+            continue
+        credits = " ".join(search_words(entry.get(field)) for field in ("channel", "uploader"))
+        rank = (contains_phrase(f"{name} {credits}", artist), name == album, playlist_id.startswith("OLAK"))
+        candidates.append((rank, playlist_id, entry["title"]))
+    if candidates:
+        _, playlist_id, title = max(candidates, key=lambda item: item[0])
+        return title, f"https://www.youtube.com/playlist?list={playlist_id}"
+    return None
+
+
+# Converte as entradas da playlist em uma lista ordenada de títulos e links de vídeo.
+def playlist_tracks(entries):
+    tracks = []
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("ie_key") not in (None, "Youtube"):
+            continue
+        video_id = entry.get("id")
+        title = entry.get("title")
+        if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+            continue
+        if not isinstance(title, str) or not title.strip():
+            continue
+        if entry.get("availability") in ("private", "needs_auth") or title in {"[Private video]", "[Deleted video]"}:
+            continue
+        tracks.append((title, f"https://www.youtube.com/watch?v={video_id}"))
+    return tracks
+
+
+# Localiza uma playlist de álbum e consulta as faixas na ordem publicada.
+async def search_album(query, log):
+    # O filtro de playlists permite encontrar álbuns nos resultados da busca.
+    params = urlencode({"search_query": query, "sp": "EgIQAw=="})
+    results = await media.read_youtube_entries(f"https://www.youtube.com/results?{params}", log, limit=SEARCH_LIMIT)
+    selected = select_album_playlist(query, results)
+    if selected is None:
+        return None
+    title, url = selected
+    entries = await media.read_youtube_entries(url, log)
+    return title, url, playlist_tracks(entries)

@@ -1,12 +1,14 @@
 """Diagnóstico e execução dos programas externos usados para processar áudio."""
 
 import asyncio
+import json
 import os
 from pathlib import Path
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 
 from ..terminal import log_message, print_message
 
@@ -65,6 +67,20 @@ async def process(command: list[str], log: Path, *, stdout=None):
             raise
     if code:
         raise RuntimeError(f"{Path(command[0]).name} terminou com código {code}; consulte {log}")
+
+
+# Lê os metadados de uma busca ou playlist do YouTube.
+async def read_youtube_entries(target, log, *, limit=None):
+    command = ["yt-dlp", "--ignore-config", "--flat-playlist", "--dump-single-json", "--skip-download"]
+    if limit is not None:
+        command.extend(["--playlist-end", str(limit)])
+    with tempfile.TemporaryFile() as output:
+        await process([*command, target], log, stdout=output)
+        output.seek(0)
+        payload = json.load(output)
+    if not isinstance(payload, dict) or not isinstance(payload.get("entries"), list):
+        raise ValueError("formato inesperado na resposta do yt-dlp")
+    return payload["entries"]
 
 
 # Incorpora a miniatura como capa do MP3, mantendo o áudio se a imagem falhar.

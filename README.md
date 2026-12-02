@@ -14,6 +14,7 @@ Aplicativo de terminal para organizar remessas de áudio de conteúdo que você 
 | Baixar por link | `musics add` | Pede o álbum e o link da faixa. |
 | Baixar uma lista | `musics add -f lista.csv` | Importa CSV, TXT ou YAML. |
 | Buscar pelo título | `musics find` | Pede o nome da faixa e oferece o download. |
+| Buscar faixas de um álbum | `musics find album` | Busca playlists públicas no YouTube e mostra o link de cada faixa. |
 | Buscar uma lista e escolher versões | `musics find -f lista.txt --review` | Permite comparar as versões no navegador e salva as escolhas em `lista_find.csv`. |
 | Retomar a primeira pendência | `musics -r` | Usa a primeira faixa da fila. |
 | Retomar a fila inteira | `musics -r -f` | Retoma as pendências em `downloads/retomada.json`. |
@@ -171,6 +172,14 @@ O `find` também aceita `Música - Artista` e nomes copiados de arquivos como `1
 Quando há resultados, `find` pergunta se você quer baixá-los. Enter confirma e `n` encerra após a busca. Com `-f`, o álbum vem da lista e já aparece no CSV gerado. A busca avulsa pede o álbum após a confirmação. Apenas os resultados encontrados são baixados.
 
 Para escolher a versão manualmente, use `musics find --review` ou `musics find -f lista.csv --review`. O terminal lista até 15 vídeos por faixa. As correspondências por título e artista aparecem primeiro, seguidas pelos demais resultados da busca. Cada opção mostra título, link e, quando disponíveis, canal, duração e visualizações. Abra os links no navegador para ouvir as versões. Digite o número da que você quer, pressione Enter para selecionar a primeira ou digite `0` para pular a faixa. No modo por arquivo, o CSV salva o link escolhido e marca as faixas puladas. A confirmação de download vem depois da revisão.
+
+### Buscar faixas de um álbum
+
+```bash
+musics find album
+```
+
+Digite o nome do álbum, como `2 é Demais`. Use `Artista - Álbum` para refinar a busca. O comando procura playlists públicas no YouTube e lista no terminal as faixas disponíveis na ordem da playlist, com o link de cada vídeo para abrir no navegador.
 
 ### Retomada de falhas e interrupções
 
