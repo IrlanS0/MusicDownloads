@@ -25,8 +25,8 @@ Aplicativo de terminal para organizar remessas de áudio de conteúdo que você 
 | --- | --- | --- |
 | `-f [ARQUIVO]` | `--file [ARQUIVO]` | Lê uma lista em `add`, `find` ou `rm`. Sem caminho, pergunta pelo arquivo. Em `-r -f`, usa a fila padrão. |
 | `-de PASTA` | `--destination PASTA` | Define a pasta base para baixar, retomar ou remover. |
-| `-dl N` | `--downloads N` | Define quantos downloads podem rodar ao mesmo tempo. No `find`, limita também as buscas. |
-| `-c N` | `--conversions N` | Define quantas conversões podem rodar ao mesmo tempo. |
+| `-dl N` | `--downloads N` | Limita downloads simultâneos e buscas em `find`. Padrão 5. |
+| `-c N` | `--conversions N` | Limita conversões simultâneas. Padrão 2. |
 | | `--review` | Em `find`, permite escolher a versão de cada faixa. |
 | | `--details` | Em `update`, exibe a saída do Git e do pipx em tempo real. |
 | `-y` | `--yes` | Confirma a operação automaticamente. Use com cuidado em `rm`. Não combina com `--review`. |
@@ -281,11 +281,11 @@ Cada etapa tem seu próprio semáforo. Com `-dl 5 -c 2`, até cinco faixas podem
 | Situação | Ponto de partida | O que observar |
 | --- | --- | --- |
 | Medir com uma tarefa por etapa | `-dl 1 -c 1` | Tempo total e sucesso de cada faixa. |
-| Baixar no perfil sugerido | `-dl 5 -c 2` | Sobreposição entre downloads e conversões. |
+| Baixar com os limites padrão | Omitir `-dl` e `-c` | Sobreposição entre downloads e conversões. |
 | Computador pouco responsivo | `-dl 3 -c 1` | Uso de CPU, fila de conversão e resposta de outros aplicativos. |
 | Buscas ou downloads com falhas | `-dl 2` | Tempo de espera, falhas e novas tentativas nos logs. |
 
-No terminal interativo, Enter aceita os valores sugeridos. A base é **5 downloads e 2 conversões**, ou os valores salvos no YAML ou na fila de retomada. As flags substituem esses valores. Com `-y` ou entrada redirecionada, o programa pula as perguntas de concorrência.
+Em cada execução, o padrão é **5 downloads ou buscas e 2 conversões em paralelo**. Para mudar os limites, informe `-dl N` e `-c N` no comando, inclusive ao retomar faixas pendentes. O programa aplica os limites sem perguntar e ignora valores antigos de concorrência no YAML e na fila de retomada.
 
 Durante o processamento, a barra mostra `D` e `C`, com as tarefas ativas em cada etapa em relação ao limite escolhido. A porcentagem acompanha faixas encerradas, incluindo sucessos e falhas. Saídas redirecionadas e `TERM=dumb` usam mensagens simples. `NO_COLOR=1` desativa as cores, e terminais sem Unicode recebem caracteres ASCII.
 

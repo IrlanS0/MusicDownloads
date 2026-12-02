@@ -26,6 +26,7 @@ from .processing.update import run_update_with_progress
 from .terminal import create_progress, loading_indicator, log_message, print_message, progress_supported, prompt_input
 from .tracks.album import album_rows, save_album_csv, search_album
 from .tracks.manifest import (
+    DEFAULT_CONVERSIONS,
     DEFAULT_DOWNLOADS,
     manifest_from_rows,
     positive_concurrency,
@@ -42,27 +43,14 @@ from .tracks.removal import read_removal_list, removal_targets
 from .tracks.search import clean_search_name, read_search_tracks, search_songs, search_words, selected_video, write_search_results
 
 
-# Obtém um limite de concorrência pela flag, pelo terminal ou pelo valor padrão.
-def ask_concurrency(label, value, default, yes):
-    if value is not None:
-        return positive_concurrency(value, label)
-    if not yes and sys.stdin.isatty():
-        while True:
-            entered = prompt_input(f"{label} [Enter = {default}]: ").strip()
-            try:
-                return positive_concurrency(int(entered) if entered else default, label)
-            except ValueError:
-                print_message(f"Aviso: {label.lower()} deve ser um inteiro maior ou igual a 1.", file=sys.stderr)
-    return default
-
-
-# Define e exibe os limites de downloads e conversões da remessa.
+# Aplica e exibe os limites informados pelas flags ou pelos padrões do aplicativo.
 def choose_concurrency(manifest, args):
-    for field, label in (("downloads", "Downloads simultâneos"), ("conversions", "Conversões simultâneas")):
-        manifest["config"][field] = ask_concurrency(
-            label, getattr(args, field, None), manifest["config"][field], args.yes
-        )
-    print_message(f"Downloads simultâneos: {manifest['config']['downloads']} | Conversões simultâneas: {manifest['config']['conversions']}")
+    downloads = DEFAULT_DOWNLOADS if args.downloads is None else positive_concurrency(args.downloads, "Downloads simultâneos")
+    conversions = DEFAULT_CONVERSIONS if args.conversions is None else positive_concurrency(args.conversions, "Conversões simultâneas")
+    limits = {"downloads": downloads, "conversions": conversions}
+    manifest["config"].update(limits)
+    print_message(f"Downloads simultâneos: {downloads} | Conversões simultâneas: {conversions}")
+    return limits
 
 
 # Resolve a pasta de músicas do usuário conforme o sistema operacional.
@@ -122,13 +110,11 @@ def resume_queue(args):
             queue["items"].remove(item)
         write_state(path, queue)
     selected = manifest_from_retry(items[0])
-    choose_concurrency(selected, args)
-    for item in items:
-        item["config"].update({field: selected["config"][field] for field in ("downloads", "conversions")})
-    write_state(path, queue)
+    limits = choose_concurrency(selected, args)
     groups = {}
     for item in items:
         manifest = manifest_from_retry(item)
+        manifest["config"].update(limits)
         destination = args.destination.expanduser() if args.destination else Path(item["destination"])
         logs = Path(item["logs"])
         key = (str(destination), str(logs), manifest["format"], manifest["quality"], json.dumps(manifest["config"], sort_keys=True))
@@ -469,7 +455,6 @@ def find_album(argv):
                         help="substitui a pasta de músicas padrão")
     parser.add_argument("-dl", "--downloads", type=int, metavar="N", help="define downloads simultâneos")
     parser.add_argument("-c", "--conversions", type=int, metavar="N", help="define conversões simultâneas")
-    parser.set_defaults(yes=False)
     args = parser.parse_args(argv)
 
     query = prompt_input("Nome do álbum (ou Artista - Álbum): ").strip()
@@ -552,11 +537,7 @@ def find_songs(argv):
         logs = logs_for_file(output)
     if not shutil.which("yt-dlp"):
         raise ValueError("yt-dlp não encontrado. Consulte 'musics -dg'.")
-    search_limit = ask_concurrency(
-        "Buscas e downloads simultâneos", args.downloads, DEFAULT_DOWNLOADS, args.yes or len(names) == 1
-    )
-    if len(names) > 1:
-        args.downloads = search_limit
+    search_limit = DEFAULT_DOWNLOADS if args.downloads is None else positive_concurrency(args.downloads, "Buscas e downloads simultâneos")
     logs.mkdir(parents=True, exist_ok=True)
     print_message(f"Buscando {len(names)} faixa(s) no YouTube, até {min(search_limit, len(names))} por vez...", flush=True)
     rows = asyncio.run(search_songs(names, logs / "busca.log", search_limit, review=args.review))

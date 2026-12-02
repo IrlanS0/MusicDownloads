@@ -7,7 +7,7 @@ import re
 import shutil
 import sys
 
-from ..tracks.manifest import DEFAULT_CONVERSIONS, DEFAULT_DOWNLOADS, integer, song_key, validate_manifest
+from ..tracks.manifest import integer, song_key, validate_manifest
 
 
 # Grava o relatório substituindo o arquivo anterior atomicamente.
@@ -115,8 +115,7 @@ def manifest_from_retry(item):
     if not isinstance(config, dict):
         raise ValueError("configuração de retomada inválida")
     manifest = validate_manifest({"formato": item["format"], "qualidade": item["quality"],
-        "execucao": {"downloads_simultaneos": config.get("downloads", DEFAULT_DOWNLOADS), "conversoes_simultaneas": config.get("conversions", DEFAULT_CONVERSIONS),
-                     "tentativas": config.get("attempts", 3), "intervalo_tentativas": config.get("delay", 3)},
+        "execucao": {"tentativas": config.get("attempts", 3), "intervalo_tentativas": config.get("delay", 3)},
         "albuns": [{"nome": item["album"], "musicas": [{"nome": item["name"], "url": item["url"]}]}]},
         allow_invalid_links=True)
     song = manifest["songs"][0]

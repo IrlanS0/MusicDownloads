@@ -44,8 +44,6 @@ formato: "mp3"
 qualidade: 320
 
 execucao:
-  downloads_simultaneos: 5
-  conversoes_simultaneas: 2
   tentativas: 3
   intervalo_tentativas: 3
 
@@ -60,7 +58,7 @@ albuns:
         url: "https://www.youtube.com/watch?v=..."
 ```
 
-Perguntar downloads/conversoes no terminal interativo. Sugerir 5/2 na ausencia de ajustes salvos. Permitir qualquer inteiro positivo, inclusive acima do numero de processadores. Permitir -dl/--downloads e -c/--conversions. Na busca de varios titulos, pedir a quantidade antes de buscar e reutiliza-la para downloads. Para find, -dl tambem define buscas simultaneas. Com -y ou stdin redirecionado, usar os valores informados ou sugeridos. Exibir limites escolhidos no resumo e na barra.
+Definir a concorrencia apenas pelas flags `-dl`/`--downloads` e `-c`/`--conversions`, inclusive na retomada. Na ausencia da flag, usar 5 downloads ou buscas e 2 conversoes, sem perguntar no terminal. Aceitar qualquer inteiro positivo, inclusive acima do numero de processadores. Em `find`, usar `-dl` para buscas e downloads. Aceitar arquivos YAML e filas de retomada antigos, ignorando os campos legados de concorrencia. Exibir os limites no resumo e na barra.
 
 ## Pipeline e concorrencia
 
