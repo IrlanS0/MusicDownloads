@@ -377,7 +377,7 @@ def build_add_parser(command="add"):
                               description=descriptions[command])
     parser._optionals.title = "Opções"
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
-    source = parser.add_mutually_exclusive_group() if command == "rm" else parser
+    source = parser.add_mutually_exclusive_group() if command in {"add", "rm"} else parser
     source.add_argument("-f", "--file", nargs="?", const="", metavar="ARQUIVO",
                         help=("lê nomes de um arquivo TXT ou CSV; sem arquivo, pergunta o caminho" if command == "find"
                               else "lê músicas de um arquivo CSV ou TXT; sem arquivo, pergunta o caminho"))
@@ -388,6 +388,9 @@ def build_add_parser(command="add"):
     if command == "find":
         confirmation.add_argument("--review", action="store_true", help="permite conferir e escolher a versão de cada faixa")
         parser.epilog = "Use musics find album para consultar as faixas de um álbum."
+    if command == "add":
+        source.add_argument("-re", "--repeat", action="store_true",
+                            help="pede links em sequência e inicia o download ao receber uma linha vazia")
     if command == "rm":
         source.add_argument("--cache", action="store_true", help="limpa logs, histórico e fila de retomada e preserva a estrutura de pastas")
         parser.add_argument("-F", "--force", action="store_true", help="com --cache, remove toda a pasta de estado sem perguntar")
@@ -405,22 +408,29 @@ def logs_for_file(path: Path):
     return state_directory() / f"{safe_name(path.stem.lstrip('.') or 'lista')}-{identifier}"
 
 
+# Lê os links de uma remessa interativa até receber uma linha vazia ou o fim da entrada.
+def read_interactive_links():
+    links = []
+    while True:
+        try:
+            url = prompt_input("Link do YouTube (Enter em branco para terminar): ").strip()
+        except EOFError:
+            break
+        if not url:
+            break
+        links.append(url)
+    return links
+
+
 # Solicita os dados e inicia o download de uma ou várias faixas.
 def add_songs(args):
     if args.file is None:
         album = prompt_input("Nome do álbum: ").strip()
-        rows = []
-        while True:
-            try:
-                url = prompt_input("Link do YouTube (Enter em branco para terminar): ").strip()
-            except EOFError:
-                break
-            if not url:
-                break
-            rows.append((album, "", url))
-        if not rows:
+        links = read_interactive_links() if args.repeat else [prompt_input("URL da música: ").strip()]
+        if not links:
             print_message("Nenhum link adicionado.")
             return 0
+        rows = [(album, "", url) for url in links]
         manifest = manifest_from_rows(rows, allow_invalid_links=True)
         urls = "\0".join(song["url"] for song in manifest["songs"])
         identifier = song_key(manifest["albums"][0], "", urls)
