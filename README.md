@@ -10,15 +10,15 @@ Aplicativo de terminal para organizar remessas de áudio de conteúdo que você 
 | --- | --- | --- |
 | Atualizar a instalação | `musics update` | Atualiza o clone em `~/Programas/MusicDownloads` e reinstala via pipx. |
 | Verificar a instalação | `musics -dg` | Verifica yt-dlp, FFmpeg e FFprobe. |
-| Validar uma remessa | `musics -v remessa.yaml` | Confere a estrutura e as entradas do YAML. |
+| Validar uma remessa | `musics -v lista.csv` | Confere a estrutura e as entradas de uma lista CSV ou TXT. |
 | Baixar por link | `musics add` | Pede o álbum e o link da faixa. |
-| Baixar uma lista | `musics add -f lista.csv` | Importa CSV, TXT ou YAML. |
+| Baixar uma lista | `musics add -f lista.csv` | Importa CSV ou TXT. |
 | Buscar pelo título | `musics find` | Pede o nome da faixa e oferece o download. |
 | Buscar faixas de um álbum | `musics find album` | Lista as faixas e oferece baixá-las ou salvar os links em CSV. |
 | Buscar uma lista e escolher versões | `musics find -f lista.txt --review` | Permite comparar as versões no navegador e salva as escolhas em `lista_find.csv`. |
 | Retomar a primeira pendência | `musics -r` | Usa a primeira faixa da fila. |
 | Retomar a fila inteira | `musics -r -f` | Retoma as pendências em `downloads/retomada.json`. |
-| Retomar um arquivo específico | `musics -r -f lista.csv` | Aceita CSV, TXT, YAML ou um arquivo de retomada JSON. |
+| Retomar um arquivo específico | `musics -r -f lista.csv` | Aceita CSV, TXT ou um arquivo de retomada JSON. |
 | Remover faixas | `musics rm` ou `musics rm -f lista.csv` | Mostra os áudios encontrados e pede confirmação. |
 
 | Flag curta | Flag longa | Uso |
@@ -154,21 +154,20 @@ Depois da lista, escolha `1` para baixar as faixas disponíveis, `2` para salvar
 
 ### Retomada de falhas e interrupções
 
-O programa mantém automaticamente `downloads/retomada.json` no diretório de onde você executa os comandos. Essa fila reúne faixas pendentes de diferentes remessas (YAML, CSV, TXT ou cadastro interativo), incluindo falhas de download, conversão e publicação do áudio. Cada item preserva álbum, nome, URL, formato, qualidade, configurações e destino. A fila é atualizada a cada resultado: faixas concluídas são removidas; falhas e faixas interrompidas permanecem. Execute no mesmo diretório para encontrar a fila padrão.
+O programa mantém automaticamente `downloads/retomada.json` no diretório de onde você executa os comandos. Essa fila reúne faixas pendentes de diferentes remessas (CSV, TXT ou cadastro interativo), incluindo falhas de download, conversão e publicação do áudio. Cada item preserva álbum, nome, URL, formato, qualidade, configurações e destino. A fila é atualizada a cada resultado: faixas concluídas são removidas; falhas e faixas interrompidas permanecem. Execute no mesmo diretório para encontrar a fila padrão.
 
 ```bash
 musics -r                         # retoma somente a primeira faixa pendente
 musics -r -f                    # retoma todas as faixas da fila padrão
 musics -r -f outra/retomada.json # retoma uma fila indicada
-musics -r -f lista.csv          # retoma uma lista CSV (também aceita TXT e YAML)
-musics -r remessa.yaml            # forma anterior continua disponível
+musics -r -f lista.csv          # retoma uma lista CSV (também aceita TXT)
 ```
 
 Use `-y` para dispensar a confirmação ou `-de PASTA` para escolher outro destino. Se não houver pendências, o programa informa isso e encerra sem baixar. O arquivo JSON é gerenciado pelo programa; conserve-o separado dos logs de sessão. Os arquivos de retomada são criados a partir das execuções desta versão; falhas anteriores podem ser processadas novamente com a lista original para entrar na fila.
 
 O programa pula páginas de busca e outros links que não apontam diretamente para um vídeo do YouTube. A consulta de metadados tem um limite de 45 segundos e o download tem um limite de 5 minutos por tentativa. Ao atingir esse prazo, a faixa vai para a fila de retomada e o programa continua com as demais.
 
-Depois de processar todas as faixas, `musics add` e as operações de retomada mostram os links pendentes, com o nome da música quando disponível. Responda `s` para fornecer novos links e tentar essas faixas novamente. Responda `n` para deixar todas na fila ou pressione Enter ao fornecer um link para adiar só aquela faixa. Com `-y`, o programa guarda as pendências sem perguntar. Links corrigidos são registrados na fila e os arquivos CSV, TXT e YAML de origem ficam intactos.
+Depois de processar todas as faixas, `musics add` e as operações de retomada mostram os links pendentes, com o nome da música quando disponível. Responda `s` para fornecer novos links e tentar essas faixas novamente. Responda `n` para deixar todas na fila ou pressione Enter ao fornecer um link para adiar só aquela faixa. Com `-y`, o programa guarda as pendências sem perguntar. Links corrigidos são registrados na fila e os arquivos CSV e TXT de origem ficam intactos.
 
 Se a consulta ao YouTube falhar e a faixa não tiver um nome de reserva, ela fica na fila com o índice reservado. `musics -r` ou `musics -r -f` consulta o link novamente. Se o título ainda faltar, a retomada interativa pede o nome da música. Enter adia a faixa. Com `-y`, ela continua na fila para uma próxima tentativa.
 
@@ -182,7 +181,7 @@ A padronização remove marcadores como “Official Video”, “Clipe Oficial�
 
 O formato `original` preserva o contêiner de áudio obtido, como `.webm` ou `.m4a`. Nos demais formatos, a conversão pode perder qualidade. Um bitrate maior não recupera detalhes ausentes da fonte.
 
-Para várias faixas, crie um arquivo CSV UTF-8 com o cabeçalho `album,url`. A coluna opcional `nome` fornece um título de reserva se a consulta não encontrar um. O YAML também aceita itens com apenas `url`.
+Para várias faixas, crie um arquivo CSV UTF-8 com o cabeçalho `album,url`. A coluna opcional `nome` fornece um título de reserva se a consulta não encontrar um.
 
 ```csv
 album,url
@@ -190,6 +189,8 @@ album,url
 Álbum 1,https://www.youtube.com/watch?v=ID_2
 Álbum 2,https://www.youtube.com/watch?v=ID_3
 ```
+
+Consulte o [exemplo de lista CSV](exemplos/remessa.csv) e substitua os links de exemplo pelos seus.
 
 No TXT UTF-8, use `álbum | URL` ou `álbum | nome | URL` quando quiser informar um título de reserva. Linhas vazias ou iniciadas por `#` são ignoradas.
 
@@ -207,7 +208,7 @@ music add -f lista.csv -y  # dispensa a confirmação da importação
 
 Os nomes de álbum podem se repetir entre linhas; as faixas serão agrupadas na mesma pasta. Se o nome de uma música se repetir no mesmo álbum, o programa avisa e ignora as ocorrências posteriores, preservando a primeira. Também é possível usar `-de PASTA` para escolher outro destino. Uma nova execução com a mesma lista retoma faixas concluídas pelo mesmo comando; os logs e o estado ficam em `downloads/`.
 
-Os áudios são salvos na pasta de músicas do usuário (`Músicas/<álbum>` no Windows em português; no Linux, segue `XDG_MUSIC_DIR`; no macOS, `~/Music`). Use `-de /caminho/para/musicas` ou `--destination` para escolher outra pasta base. Os logs ficam em `downloads/<nome-do-yaml>-<id>/sessoes/` no diretório de onde o comando é executado. O identificador evita misturar remessas com nomes de arquivo iguais em locais diferentes. O programa mantém somente as três sessões mais recentes de logs; as antigas são removidas automaticamente após a execução. O estado `downloads/<nome-do-yaml>-<id>/resultado.json` fica separado dos logs e é preservado para permitir `-r`. Não edite esse arquivo manualmente. A opção `-y`/`--yes` dispensa a pergunta interativa, mas somente use para arquivos cujo conteúdo você conhece.
+Os áudios são salvos na pasta de músicas do usuário (`Músicas/<álbum>` no Windows em português; no Linux, segue `XDG_MUSIC_DIR`; no macOS, `~/Music`). Use `-de /caminho/para/musicas` ou `--destination` para escolher outra pasta base. Os logs ficam em `downloads/<nome-da-lista>-<id>/sessoes/` no diretório de onde o comando é executado. O identificador evita misturar remessas com nomes de arquivo iguais em locais diferentes. O programa mantém somente as três sessões mais recentes de logs; as antigas são removidas automaticamente após a execução. O estado `downloads/<nome-da-lista>-<id>/resultado.json` fica separado dos logs e é preservado para permitir `-r`. Não edite esse arquivo manualmente. A opção `-y`/`--yes` dispensa a pergunta interativa, mas somente use para arquivos cujo conteúdo você conhece.
 
 ### Remover músicas
 
@@ -216,20 +217,20 @@ music rm                         # pergunta álbum e nome da música, sem extens
 music rm -f lista.csv             # remove faixas listadas no arquivo
 music rm -f                      # pergunta o caminho do arquivo
 music rm -f lista.txt -de ./audio # escolhe a pasta base
-music rm -f remessa.yaml -y       # mostra o plano e exclui sem perguntar
+music rm -f lista.csv     -y       # mostra o plano e exclui sem perguntar
 ```
 
 `musics rm` também funciona. O programa mostra os caminhos encontrados e pede confirmação antes de excluir definitivamente. Se o nome mudou durante o download, execute a remoção no mesmo diretório da execução original para aproveitar o histórico em `downloads/`. O programa também usa o título encontrado pelo `find` e reconhece nomes com número e artista no formato `12 - Música - Artista.mp3`. Se a busca por nome deixar dúvida entre faixas diferentes, o programa avisa e pede que você use o link original ou o nome completo. A remoção é restrita a arquivos de áudio na pasta do álbum e ignora links simbólicos.
 
-É possível reutilizar as listas de `add` e os CSV gerados por `find`. No CSV, informe o `album` e pelo menos uma coluna `nome` ou `url`. No TXT, use `álbum | nome`, `álbum | URL` ou `álbum | nome | URL`. No YAML, cada faixa em `musicas` pode ter `nome`, `url` ou os dois. As flags de concorrência de `add` são aceitas por `rm` por compatibilidade, mas a exclusão é sequencial. A remoção não exige yt-dlp ou FFmpeg.
+É possível reutilizar as listas de `add` e os CSV gerados por `find`. No CSV, informe o `album` e pelo menos uma coluna `nome` ou `url`. No TXT, use `álbum | nome`, `álbum | URL` ou `álbum | nome | URL`. As flags de concorrência de `add` são aceitas por `rm` por compatibilidade, mas a exclusão é sequencial. A remoção não exige yt-dlp ou FFmpeg.
 
-**Mudança de comandos:** `-dir`/`--directory` foram substituídas por `-f`/`--file`. `-d`/`--download` foram removidas; use `music add -f arquivo.yaml` para baixar remessas, incluindo YAML. Na retomada, use `musics -r -f [ARQUIVO]`.
+**Mudança de comandos:** `-dir`/`--directory` foram substituídas por `-f`/`--file`. `-d`/`--download` foram removidas; use `music add -f lista.csv` para baixar remessas. Na retomada, use `musics -r -f [ARQUIVO]`.
 
 ### Variações e erros ao digitar flags
 
-As flags aceitam um ou dois hífens e letras maiúsculas ou minúsculas: `--f`, `-file`, `-validate` e `--VALIDATE` funcionam como suas formas documentadas. Hífens tipográficos copiados de mensagens (`–` e `—`) também são reconhecidos. Isso vale para `music add` e para as operações de `musics`, inclusive retomada. Caminhos e valores preservam sua escrita original; para um nome de arquivo que começa com hífen, use `--file=-lista.yaml` ou um caminho como `./-lista.yaml`.
+As flags aceitam um ou dois hífens e letras maiúsculas ou minúsculas: `--f`, `-file`, `-validate` e `--VALIDATE` funcionam como suas formas documentadas. Hífens tipográficos copiados de mensagens (`–` e `—`) também são reconhecidos. Isso vale para `music add` e para as operações de `musics`, inclusive retomada. Caminhos e valores preservam sua escrita original; para um nome de arquivo que começa com hífen, use `--file=-lista.csv` ou um caminho como `./-lista.csv`.
 
-Se você escrever `musics --validte lista.yaml`, o programa informa que a flag é desconhecida e sugere `--validate`. Erros de escrita recebem sugestões para você escolher e executar novamente; abreviações parciais e flags curtas combinadas, como `-dy`, não são aceitas. Quando faltar um valor ou houver conflito entre operações, a mensagem explica o problema em português.
+Se você escrever `musics --validte lista.csv`, o programa informa que a flag é desconhecida e sugere `--validate`. Erros de escrita recebem sugestões para você escolher e executar novamente; abreviações parciais e flags curtas combinadas, como `-dy`, não são aceitas. Quando faltar um valor ou houver conflito entre operações, a mensagem explica o problema em português.
 
 ## Concorrência na prática
 
@@ -251,7 +252,7 @@ Cada etapa tem seu próprio semáforo. Com `-dl 5 -c 2`, até cinco faixas podem
 | Computador pouco responsivo | `-dl 3 -c 1` | Uso de CPU, fila de conversão e resposta de outros aplicativos. |
 | Buscas ou downloads com falhas | `-dl 2` | Tempo de espera, falhas e novas tentativas nos logs. |
 
-Em cada execução, o padrão é **5 downloads ou buscas e 2 conversões em paralelo**. Para mudar os limites, informe `-dl N` e `-c N` no comando, inclusive ao retomar faixas pendentes. O programa aplica os limites sem perguntar e ignora valores antigos de concorrência no YAML e na fila de retomada.
+Em cada execução, o padrão é **5 downloads ou buscas e 2 conversões em paralelo**. Para mudar os limites, informe `-dl N` e `-c N` no comando, inclusive ao retomar faixas pendentes. O programa aplica os limites sem perguntar e ignora valores antigos de concorrência na fila de retomada.
 
 Durante o processamento, a barra mostra `D` e `C`, com as tarefas ativas em cada etapa em relação ao limite escolhido. A porcentagem acompanha faixas encerradas, incluindo sucessos e falhas. Saídas redirecionadas e `TERM=dumb` usam mensagens simples. `NO_COLOR=1` desativa as cores, e terminais sem Unicode recebem caracteres ASCII.
 
