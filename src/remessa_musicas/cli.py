@@ -371,7 +371,7 @@ def build_parser():
 # Configura os argumentos do subcomando add, find ou rm.
 def build_add_parser(command="add"):
     descriptions = {"rm": "Remove músicas da biblioteca ou limpa os dados do aplicativo.",
-                    "add": "Adiciona uma música ou importa uma lista de músicas.",
+                    "add": "Adiciona músicas por links do YouTube ou importa uma lista.",
                     "find": "Busca músicas no YouTube pelo nome e oferece o download."}
     parser = PortugueseParser(prog=f"music {command}", add_help=False, allow_abbrev=False,
                               description=descriptions[command])
@@ -409,9 +409,22 @@ def logs_for_file(path: Path):
 def add_songs(args):
     if args.file is None:
         album = prompt_input("Nome do álbum: ").strip()
-        url = prompt_input("URL da música: ").strip()
-        manifest = manifest_from_rows([(album, "", url)], allow_invalid_links=True)
-        logs = state_directory() / f"add-{manifest['songs'][0]['key']}"
+        rows = []
+        while True:
+            try:
+                url = prompt_input("Link do YouTube (Enter em branco para terminar): ").strip()
+            except EOFError:
+                break
+            if not url:
+                break
+            rows.append((album, "", url))
+        if not rows:
+            print_message("Nenhum link adicionado.")
+            return 0
+        manifest = manifest_from_rows(rows, allow_invalid_links=True)
+        urls = "\0".join(song["url"] for song in manifest["songs"])
+        identifier = song_key(manifest["albums"][0], "", urls)
+        logs = state_directory() / f"add-{identifier}"
     else:
         path = Path(args.file or prompt_input("Caminho do arquivo CSV ou TXT: ").strip()).expanduser()
         manifest = read_song_list(path, allow_invalid_links=True)

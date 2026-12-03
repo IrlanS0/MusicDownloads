@@ -11,7 +11,7 @@ Aplicativo de terminal para organizar remessas de áudio de conteúdo que você 
 | Atualizar a instalação | `musics update` | Atualiza o clone em `~/Programas/MusicDownloads` e reinstala via pipx. |
 | Verificar a instalação | `musics -dg` | Verifica yt-dlp, FFmpeg e FFprobe. |
 | Validar uma remessa | `musics -v lista.csv` | Confere a estrutura e as entradas de uma lista CSV ou TXT. |
-| Baixar por link | `musics add` | Pede o álbum e o link da faixa. |
+| Baixar por link | `musics add` | Pede o álbum e aceita um ou mais links, um por linha. |
 | Baixar uma lista | `musics add -f lista.csv` | Importa CSV ou TXT. |
 | Buscar pelo título | `musics find` | Pede o nome da faixa e oferece o download. |
 | Buscar faixas de um álbum | `musics find album` | Lista as faixas e oferece baixá-las ou salvar os links em CSV. |
@@ -179,7 +179,9 @@ Ao interromper com Ctrl+C, arquivos temporários são descartados. `musics -r AR
 
 ### Adição interativa e importação de listas
 
-Execute `musics add` e informe o nome da pasta (álbum) e o link do YouTube. O yt-dlp consulta o título, o artista e, quando disponível para MP3, a miniatura. O arquivo sai como `1 - Nome da música - Artista.mp3`. Em cada pasta, o programa usa o primeiro número disponível. Uma lista de 59 faixas em uma pasta vazia reserva os números de 1 a 59 na ordem da lista. Uma faixa pendente mantém sua posição quando o link é corrigido, mesmo se for baixada depois das outras. O formato padrão é MP3 a 192 kb/s.
+Execute `musics add` e informe o nome do álbum. Cole os links do YouTube, um por linha. Pressione Enter em uma linha vazia para enviar todos de uma vez, na ordem em que foram informados. Se você pressionar Enter sem informar links, o comando encerra.
+
+O yt-dlp consulta o título, o artista e, quando disponível para MP3, a miniatura. O arquivo sai como `1 - Nome da música - Artista.mp3`. Em cada pasta, o programa usa o primeiro número disponível. Uma lista de 59 faixas em uma pasta vazia reserva os números de 1 a 59 na ordem da lista. Uma faixa pendente mantém sua posição quando o link é corrigido, mesmo se for baixada depois das outras. O formato padrão é MP3 a 192 kb/s.
 
 A padronização remove marcadores como “Official Video”, “Clipe Oficial” e “Lyrics” e normaliza espaços. Preserva indicações como “Ao vivo” e “Acústico” e coloca participações junto ao artista. Se não houver artista nos dados nem no título do vídeo, o arquivo usa “Artista desconhecido”. O MP3 recebe as tags e a miniatura como capa quando ela puder ser incorporada.
 
