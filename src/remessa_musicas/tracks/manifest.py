@@ -7,8 +7,6 @@ import re
 import sys
 from urllib.parse import parse_qs, urlparse
 
-import yaml
-
 from ..terminal import log_message
 
 
@@ -93,18 +91,8 @@ def integer(value, name, low, high):
     return value
 
 
-# Lê a remessa YAML e valida seus itens e configurações.
-def read_manifest(path: Path, *, allow_invalid_links=False) -> dict:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return validate_manifest(data, allow_invalid_links=allow_invalid_links)
-
-
 # Valida a estrutura de uma remessa, independentemente da origem dos dados.
 def validate_manifest(data: dict, *, allow_invalid_links=False) -> dict:
-    if not isinstance(data, dict):
-        raise ValueError("a remessa deve ser um objeto YAML")
-    if "pasta" in data or "musicas" in data:
-        raise ValueError("formato antigo: use 'albuns' com 'nome' e 'musicas' em cada álbum")
     fmt = data.get("formato", "mp3")
     if fmt not in FORMATS:
         raise ValueError(f"formato deve ser um de {', '.join(sorted(FORMATS))}")

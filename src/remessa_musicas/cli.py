@@ -11,8 +11,6 @@ import shutil
 import subprocess
 import sys
 
-import yaml
-
 from .processing import media
 from .processing.pipeline import execute
 from .processing.state import (
@@ -30,7 +28,6 @@ from .tracks.manifest import (
     DEFAULT_DOWNLOADS,
     manifest_from_rows,
     positive_concurrency,
-    read_manifest,
     read_song_list,
     safe_name,
     song_key,
@@ -332,7 +329,7 @@ def build_parser():
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("-dg", "--diagnose", action="store_true", help="verifica as dependências")
-    actions.add_argument("-v", "--validate", type=Path, metavar="ARQUIVO", help="valida uma remessa YAML")
+    actions.add_argument("-v", "--validate", type=Path, metavar="ARQUIVO", help="valida uma lista CSV ou TXT")
     actions.add_argument("-r", "--resume", nargs="?", const=True, type=Path, metavar="ARQUIVO", help="retoma uma faixa pendente ou uma remessa indicada")
     parser.add_argument("-f", "--file", nargs="?", const="", metavar="ARQUIVO", help="com -r, retoma uma lista; sem caminho, usa downloads/retomada.json")
     parser.add_argument("-de", "--destination", type=Path, metavar="PASTA",
@@ -354,7 +351,7 @@ def build_add_parser(command="add"):
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
     parser.add_argument("-f", "--file", nargs="?", const="", metavar="ARQUIVO",
                         help=("lê nomes de um arquivo TXT ou CSV; sem arquivo, pergunta o caminho" if command == "find"
-                              else "lê músicas de um arquivo CSV, TXT ou YAML; sem arquivo, pergunta o caminho"))
+                              else "lê músicas de um arquivo CSV ou TXT; sem arquivo, pergunta o caminho"))
     parser.add_argument("-de", "--destination", type=Path, metavar="PASTA",
                         help="substitui a pasta de músicas padrão")
     confirmation = parser.add_mutually_exclusive_group() if command == "find" else parser
@@ -385,8 +382,8 @@ def add_songs(argv):
         manifest = manifest_from_rows([(album, "", url)], allow_invalid_links=True)
         logs = Path.cwd() / "downloads" / f"add-{manifest['songs'][0]['key']}"
     else:
-        path = Path(args.file or prompt_input("Caminho do arquivo CSV, TXT ou YAML: ").strip()).expanduser()
-        manifest = read_input_file(path)
+        path = Path(args.file or prompt_input("Caminho do arquivo CSV ou TXT: ").strip()).expanduser()
+        manifest = read_song_list(path, allow_invalid_links=True)
         logs = logs_for_file(path)
     manifest["_auto_names"] = True
     destination = args.destination.expanduser() if args.destination else music_directory()
@@ -398,13 +395,6 @@ def add_songs(argv):
         return 0
     choose_concurrency(manifest, args)
     return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=not args.yes)) else 1
-
-
-# Carrega uma lista para execução mantendo links inválidos para correção posterior.
-def read_input_file(path):
-    if path.suffix.casefold() in {".csv", ".txt"}:
-        return read_song_list(path, allow_invalid_links=True)
-    return read_manifest(path, allow_invalid_links=True)
 
 
 # Apresenta os vídeos encontrados e registra as escolhas e as faixas puladas.
@@ -579,7 +569,7 @@ def remove_songs(argv):
     if args.file is None:
         rows = [(prompt_input("Nome do álbum: ").strip(), prompt_input("Nome da música (sem extensão): ").strip(), "", None)]
     else:
-        path = Path(args.file or prompt_input("Caminho do arquivo CSV, TXT ou YAML: ").strip()).expanduser()
+        path = Path(args.file or prompt_input("Caminho do arquivo CSV ou TXT: ").strip()).expanduser()
         rows = read_removal_list(path)
     base = (args.destination.expanduser() if args.destination else music_directory()).resolve()
     targets = removal_targets(rows, base)
@@ -639,7 +629,7 @@ def main(argv=None):
     if argv and argv[0] in commands:
         try:
             return commands[argv[0]](argv[1:])
-        except (OSError, ValueError, yaml.YAMLError, json.JSONDecodeError, EOFError) as exc:
+        except (OSError, ValueError, EOFError) as exc:
             print_message(f"Erro: {exc}", file=sys.stderr)
             return 2
         except KeyboardInterrupt:
@@ -654,8 +644,8 @@ def main(argv=None):
             return 0 if media.check_tools() else 1
         if args.resume is True and (not args.file or Path(args.file).suffix.casefold() == ".json"):
             return resume_queue(args)
-        manifest_path = Path(args.file).expanduser() if args.file else args.validate or args.resume
-        manifest = read_manifest(manifest_path) if args.validate else read_input_file(manifest_path)
+        manifest_path = Path(args.file).expanduser() if args.file else (args.validate or args.resume).expanduser()
+        manifest = read_song_list(manifest_path, allow_invalid_links=not args.validate)
         destination = args.destination.expanduser() if args.destination else music_directory()
         logs = logs_for_file(manifest_path)
         print_message(f"Remessa: {len(manifest['albums'])} álbuns, {len(manifest['songs'])} músicas | {manifest['format']} | destino: {destination}")
@@ -671,7 +661,7 @@ def main(argv=None):
             manifest["_ask_missing_name"] = not args.yes
         choose_concurrency(manifest, args)
         return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=not args.yes)) else 1
-    except (OSError, ValueError, yaml.YAMLError, json.JSONDecodeError, EOFError) as exc:
+    except (OSError, ValueError, EOFError) as exc:
         print_message(f"Erro: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
