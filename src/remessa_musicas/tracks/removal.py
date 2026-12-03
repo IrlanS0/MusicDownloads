@@ -9,6 +9,7 @@ import sys
 from .manifest import safe_name, song_key, video_identity
 from .metadata import clean_title
 from .search import search_words
+from ..processing.state import state_directory
 from ..terminal import print_message
 
 
@@ -49,7 +50,8 @@ def read_removal_list(path):
 # Carrega registros de download bem-sucedido, incluindo relatórios anteriores à correção.
 def removal_history(base):
     history = {}
-    for path in (Path.cwd() / "downloads").glob("*/resultado.json"):
+    root = state_directory()
+    for path in (*root.glob("*/resultado.json"), *root.glob("find-album/album-*/resultado.json")):
         try:
             report = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

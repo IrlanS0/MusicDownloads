@@ -1,5 +1,6 @@
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ class AlbumSearchTests(unittest.TestCase):
     # Isola os arquivos e a saída do comando sem exigir binários instalados.
     def setUp(self):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {"XDG_STATE_HOME": str(self.directory / "state")}))
         self.stdout = self.enterContext(patch("sys.stdout", new_callable=io.StringIO))
         self.stderr = self.enterContext(patch("sys.stderr", new_callable=io.StringIO))
         self.enterContext(patch("pathlib.Path.cwd", return_value=self.directory))
@@ -61,6 +63,9 @@ class AlbumSearchTests(unittest.TestCase):
 
         self.assertEqual(prompt.call_count, 2)
         self.assertEqual(process.await_count, 2)
+        log = self.directory / "state" / "musicdownloads" / "find-album" / "busca.log"
+        self.assertEqual([call.args[1] for call in process.await_args_list], [log, log])
+        self.assertFalse((self.directory / "downloads").exists())
         self.download.assert_not_called()
         self.assertEqual(list(self.directory.rglob("*.csv")), [])
         output = self.stdout.getvalue()
