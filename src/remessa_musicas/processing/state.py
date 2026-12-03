@@ -1,20 +1,65 @@
 """Persistência dos resultados, das pendências e dos índices reservados."""
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import sys
+from tempfile import NamedTemporaryFile
 
 from ..tracks.manifest import integer, song_key, validate_manifest
 
 
+# Usa o diretório XDG de estado, com o padrão definido pelo XDG para valores ausentes ou relativos.
+def state_directory() -> Path:
+    base = Path(os.environ.get("XDG_STATE_HOME", ""))
+    if not base.is_absolute():
+        base = Path.home() / ".local" / "state"
+    return base / "musicdownloads"
+
+
+# Localiza a fila automática compartilhada entre os diretórios de trabalho.
+def default_retry_path() -> Path:
+    return state_directory() / "retomada.json"
+
+
+# Serializa o acesso à fila no Ubuntu sem deixar um arquivo de bloqueio no disco.
+@contextmanager
+def lock_state():
+    state = state_directory()
+    state.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        from fcntl import LOCK_EX, LOCK_NB, flock
+
+        fd = os.open(state.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            try:
+                flock(fd, LOCK_EX | LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError("outra operação do MusicDownloads está em andamento") from exc
+            if state.is_symlink():
+                raise ValueError(f"diretório de estado inválido: {state}")
+            yield state
+        finally:
+            os.close(fd)
+    else:
+        if state.is_symlink():
+            raise ValueError(f"diretório de estado inválido: {state}")
+        yield state
+
+
 # Grava o relatório substituindo o arquivo anterior atomicamente.
 def write_state(path: Path, data: dict):
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    temporary = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    staged = Path(temporary.name)
+    try:
+        with temporary:
+            json.dump(data, temporary, indent=2, ensure_ascii=False)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 # Usa o primeiro índice livre de cada álbum e preserva as reservas das pendências.
@@ -71,6 +116,9 @@ def assign_indexes(songs, queue, destination, logs, state):
 # Confere se o arquivo registrado existe e pertence à faixa do relatório.
 def completed_song(song, previous, destination):
     if not isinstance(previous, dict) or previous.get("status") != "concluido" or previous.get("album") != song["album"]:
+        return False
+    base = str(destination.resolve())
+    if previous.get("destination", base) != base:
         return False
     file = previous.get("file")
     if not isinstance(file, str) or Path(file).name != file or "/" in file or "\\" in file:

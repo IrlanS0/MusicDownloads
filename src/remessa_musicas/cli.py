@@ -12,12 +12,17 @@ import subprocess
 import sys
 
 from .processing import media
+from .processing.cache import clear_cache
+from .processing.migration import migrate_legacy_state
 from .processing.pipeline import execute
 from .processing.state import (
+    default_retry_path,
+    lock_state,
     manifest_from_retry,
     pending_identity,
     read_retry_queue,
     retry_entry,
+    state_directory,
     write_state,
 )
 from .processing.update import run_update_with_progress
@@ -85,10 +90,29 @@ def music_directory() -> Path:
     return home / "Music"
 
 
+# Centraliza os logs de filas informadas por arquivo, inclusive filas de versões antigas.
+def retry_logs(value):
+    root = state_directory().resolve()
+    path = Path(value).resolve()
+    if path != root and path.is_relative_to(root):
+        return path
+    for parent in path.parents:
+        if parent.name == "downloads":
+            target = root / path.relative_to(parent)
+            if target.resolve().is_relative_to(root):
+                return target
+            break
+    identifier = hashlib.sha256(str(path).encode()).hexdigest()[:16]
+    target = root / f"retomada-{identifier}"
+    if not target.resolve().is_relative_to(root):
+        raise ValueError(f"diretório de logs inválido: {target}")
+    return target
+
+
 # Retoma a primeira faixa pendente ou todos os itens de uma fila, preservando as demais.
 def resume_queue(args):
-    path = Path(args.file).expanduser() if args.file else Path.cwd() / "downloads" / "retomada.json"
-    if not path.is_file():
+    path = Path(args.file).expanduser() if args.file else default_retry_path()
+    if args.file and not path.is_file():
         raise ValueError(f"arquivo de retomada não encontrado: {path}")
     queue = read_retry_queue(path)
     items = queue["items"] if args.file is not None else queue["items"][:1]
@@ -109,11 +133,15 @@ def resume_queue(args):
     selected = manifest_from_retry(items[0])
     limits = choose_concurrency(selected, args)
     groups = {}
+    changed = False
     for item in items:
         manifest = manifest_from_retry(item)
         manifest["config"].update(limits)
-        destination = args.destination.expanduser() if args.destination else Path(item["destination"])
-        logs = Path(item["logs"])
+        destination = args.destination.expanduser().resolve() if args.destination else Path(item["destination"])
+        logs = retry_logs(item["logs"]).resolve()
+        if (item["logs"], item["destination"]) != (str(logs), str(destination)):
+            item.update(logs=str(logs), destination=str(destination))
+            changed = True
         key = (str(destination), str(logs), manifest["format"], manifest["quality"], json.dumps(manifest["config"], sort_keys=True))
         if key in groups:
             groups[key][0]["songs"].extend(manifest["songs"])
@@ -121,10 +149,7 @@ def resume_queue(args):
             manifest["_retry_file"] = path
             manifest["_ask_missing_name"] = not args.yes
             groups[key] = (manifest, destination, logs)
-    if args.destination:
-        # A alteração de destino também atualiza os itens originais da fila.
-        for item in items:
-            item["destination"] = str(args.destination.expanduser().resolve())
+    if changed:
         write_state(path, queue)
     success = asyncio.run(execute_batch(groups.values(), offer_repair=not args.yes))
     return 0 if success else 1
@@ -144,7 +169,7 @@ async def execute_batch(groups, *, offer_repair):
     repairs = []
     unresolved = False
     for manifest, destination, logs in failures:
-        path = manifest.get("_retry_file", Path.cwd() / "downloads" / "retomada.json")
+        path = manifest.get("_retry_file") or default_retry_path()
         if path not in queues:
             queues[path] = {pending_identity(item): item for item in read_retry_queue(path)["items"]}
         state = json.loads((logs / "resultado.json").read_text(encoding="utf-8"))
@@ -244,7 +269,7 @@ async def execute_with_loading(manifest, destination, resume, logs):
 
 # Pede os títulos ausentes e registra as respostas na fila de retomada.
 def collect_manual_titles(manifest, destination, logs):
-    path = manifest.get("_retry_file", Path.cwd() / "downloads" / "retomada.json")
+    path = manifest.get("_retry_file") or default_retry_path()
     queue = read_retry_queue(path)
     pending = {(item["album"], item["name"], item["url"]): item for item in queue["items"]
                if item["destination"] == str(destination.resolve()) and item["logs"] == str(logs.resolve())}
@@ -279,7 +304,10 @@ class PortugueseParser(argparse.ArgumentParser):
         if not normalized.startswith("-") or normalized in {"-", "--"}:
             return super()._parse_optional(arg_string)
         option, separator, value = normalized.partition("=")
-        aliases = {name.lstrip("-").casefold(): name for name in self._option_string_actions}
+        if option in self._option_string_actions:
+            return super()._parse_optional(normalized)
+        # A forma curta da força distingue maiúsculas para preservar -f como arquivo.
+        aliases = {name.lstrip("-").casefold(): name for name in self._option_string_actions if name != "-F"}
         name = option.lstrip("-").casefold()
         if name in aliases:
             canonical = aliases[name]
@@ -331,7 +359,7 @@ def build_parser():
     actions.add_argument("-dg", "--diagnose", action="store_true", help="verifica as dependências")
     actions.add_argument("-v", "--validate", type=Path, metavar="ARQUIVO", help="valida uma lista CSV ou TXT")
     actions.add_argument("-r", "--resume", nargs="?", const=True, type=Path, metavar="ARQUIVO", help="retoma uma faixa pendente ou uma remessa indicada")
-    parser.add_argument("-f", "--file", nargs="?", const="", metavar="ARQUIVO", help="com -r, retoma uma lista; sem caminho, usa downloads/retomada.json")
+    parser.add_argument("-f", "--file", nargs="?", const="", metavar="ARQUIVO", help="com -r, retoma uma lista; sem caminho, usa a fila padrão de retomada")
     parser.add_argument("-de", "--destination", type=Path, metavar="PASTA",
                         default=None, help="substitui a pasta de músicas padrão")
     parser.add_argument("-y", "--yes", action="store_true", help="confirma a execução sem perguntar")
@@ -342,14 +370,15 @@ def build_parser():
 
 # Configura os argumentos do subcomando add, find ou rm.
 def build_add_parser(command="add"):
-    descriptions = {"rm": "Remove músicas da biblioteca.",
+    descriptions = {"rm": "Remove músicas da biblioteca ou limpa os dados do aplicativo.",
                     "add": "Adiciona uma música ou importa uma lista de músicas.",
                     "find": "Busca músicas no YouTube pelo nome e oferece o download."}
     parser = PortugueseParser(prog=f"music {command}", add_help=False, allow_abbrev=False,
                               description=descriptions[command])
     parser._optionals.title = "Opções"
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
-    parser.add_argument("-f", "--file", nargs="?", const="", metavar="ARQUIVO",
+    source = parser.add_mutually_exclusive_group() if command == "rm" else parser
+    source.add_argument("-f", "--file", nargs="?", const="", metavar="ARQUIVO",
                         help=("lê nomes de um arquivo TXT ou CSV; sem arquivo, pergunta o caminho" if command == "find"
                               else "lê músicas de um arquivo CSV ou TXT; sem arquivo, pergunta o caminho"))
     parser.add_argument("-de", "--destination", type=Path, metavar="PASTA",
@@ -359,6 +388,9 @@ def build_add_parser(command="add"):
     if command == "find":
         confirmation.add_argument("--review", action="store_true", help="permite conferir e escolher a versão de cada faixa")
         parser.epilog = "Use musics find album para consultar as faixas de um álbum."
+    if command == "rm":
+        source.add_argument("--cache", action="store_true", help="limpa logs, histórico e fila de retomada e preserva a estrutura de pastas")
+        parser.add_argument("-F", "--force", action="store_true", help="com --cache, remove toda a pasta de estado sem perguntar")
     downloads_help = {"rm": "ignorado na remoção, que é sequencial",
                       "find": "define buscas e downloads simultâneos",
                       "add": "define downloads simultâneos"}
@@ -370,17 +402,16 @@ def build_add_parser(command="add"):
 # Escolhe um diretório de logs estável para cada arquivo de entrada.
 def logs_for_file(path: Path):
     identifier = hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:8]
-    return Path.cwd() / "downloads" / f"{safe_name(path.stem.lstrip('.') or 'lista')}-{identifier}"
+    return state_directory() / f"{safe_name(path.stem.lstrip('.') or 'lista')}-{identifier}"
 
 
 # Solicita os dados e inicia o download de uma ou várias faixas.
-def add_songs(argv):
-    args = build_add_parser().parse_args(argv)
+def add_songs(args):
     if args.file is None:
         album = prompt_input("Nome do álbum: ").strip()
         url = prompt_input("URL da música: ").strip()
         manifest = manifest_from_rows([(album, "", url)], allow_invalid_links=True)
-        logs = Path.cwd() / "downloads" / f"add-{manifest['songs'][0]['key']}"
+        logs = state_directory() / f"add-{manifest['songs'][0]['key']}"
     else:
         path = Path(args.file or prompt_input("Caminho do arquivo CSV ou TXT: ").strip()).expanduser()
         manifest = read_song_list(path, allow_invalid_links=True)
@@ -433,8 +464,8 @@ def review_search_results(rows):
             print_message(f"Digite um número entre 0 e {len(matches)}.")
 
 
-# Solicita um álbum, lista as faixas encontradas e permite baixá-las ou salvar os links.
-def find_album(argv):
+# Configura as opções da busca por álbum.
+def build_album_parser():
     parser = PortugueseParser(
         prog="musics find album", add_help=False, allow_abbrev=False,
         description="Busca um álbum no YouTube e oferece baixar as faixas ou salvar os links.",
@@ -445,14 +476,17 @@ def find_album(argv):
                         help="substitui a pasta de músicas padrão")
     parser.add_argument("-dl", "--downloads", type=int, metavar="N", help="define downloads simultâneos")
     parser.add_argument("-c", "--conversions", type=int, metavar="N", help="define conversões simultâneas")
-    args = parser.parse_args(argv)
+    return parser
 
+
+# Busca um álbum e apresenta as ações disponíveis para suas faixas.
+def find_album(args):
     query = prompt_input("Nome do álbum (ou Artista - Álbum): ").strip()
     if not search_words(query):
         raise ValueError("informe o nome do álbum")
     if not shutil.which("yt-dlp"):
         raise ValueError("yt-dlp não encontrado. Consulte 'musics -dg'.")
-    log = Path.cwd() / "downloads" / "find-album" / "busca.log"
+    log = state_directory() / "find-album" / "busca.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     print_message(f"Buscando álbum no YouTube: {query}", flush=True)
     try:
@@ -502,18 +536,15 @@ def find_album(argv):
     return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=True)) else 1
 
 
-# Busca faixas por nome ou encaminha a consulta de um álbum inteiro.
-def find_songs(argv):
-    if argv[:1] == ["album"]:
-        return find_album(argv[1:])
-    args = build_add_parser("find").parse_args(argv)
+# Busca faixas por nome e oferece a revisão e o download.
+def find_songs(args):
     output = None
     if args.file is None:
         name = prompt_input("Nome da música (ou Artista - Música): ").strip()
         if not name:
             raise ValueError("informe o nome da música")
         names = [name]
-        logs = Path.cwd() / "downloads" / "find"
+        logs = state_directory() / "find"
     else:
         filename = args.file or prompt_input("Caminho do arquivo TXT ou CSV: ").strip()
         if not filename:
@@ -558,14 +589,13 @@ def find_songs(argv):
     manifest["_auto_names"] = True
     destination = args.destination.expanduser() if args.destination else music_directory()
     if output is None:
-        logs = Path.cwd() / "downloads" / f"add-{manifest['songs'][0]['key']}"
+        logs = state_directory() / f"add-{manifest['songs'][0]['key']}"
     choose_concurrency(manifest, args)
     return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=not args.yes)) else 1
 
 
 # Localiza e exibe os áudios solicitados e os remove com confirmação ou com a flag -y.
-def remove_songs(argv):
-    args = build_add_parser("rm").parse_args(argv)
+def remove_songs(args):
     if args.file is None:
         rows = [(prompt_input("Nome do álbum: ").strip(), prompt_input("Nome da música (sem extensão): ").strip(), "", None)]
     else:
@@ -594,6 +624,44 @@ def remove_songs(argv):
             print_message(f"Falha ao remover: {exc}", file=sys.stderr)
     print_message(f"Resultado: {len(targets) - failures} removidos, {failures} falhos.")
     return 1 if failures else 0
+
+
+# Solicita confirmação para a limpeza simples e protege a fila enquanto apaga o estado.
+def remove_cache(args):
+    path = state_directory()
+    if not path.exists() and not path.is_symlink():
+        print_message("Nenhum arquivo de estado para limpar.")
+        return 0
+    with lock_state() as state:
+        if not (args.yes or args.force):
+            answer = prompt_input(f"Apagar os logs, o histórico e a fila de retomada em {state}? [s/N] ")
+            if answer.strip().casefold() not in {"s", "sim"}:
+                print_message("Cancelado.")
+                return 0
+        clear_cache(state, force=args.force)
+        print_message(f"Diretório removido: {state}" if args.force else f"Arquivos de estado limpos: {state}")
+    return 0
+
+
+# Analisa os argumentos antes de acessar o estado compartilhado.
+def run_state_command(command, argv):
+    if command == "find" and argv[:1] == ["album"]:
+        args = build_album_parser().parse_args(argv[1:])
+        operation = find_album
+    else:
+        parser = build_add_parser(command)
+        args = parser.parse_args(argv)
+        operation = {"add": add_songs, "find": find_songs, "rm": remove_songs}[command]
+        if command == "rm":
+            if args.force and not args.cache:
+                parser.error("use -F somente com --cache")
+            if args.cache:
+                if any(value is not None for value in (args.destination, args.downloads, args.conversions)):
+                    parser.error("--cache não aceita destino nem flags de concorrência")
+                return remove_cache(args)
+    with lock_state() as state:
+        migrate_legacy_state(state)
+        return operation(args)
 
 
 # Atualiza a instalação usando o script do clone padrão.
@@ -625,10 +693,11 @@ def update_app(argv):
 # Interpreta os argumentos e encaminha a operação solicitada pelo usuário.
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    commands = {"add": add_songs, "rm": remove_songs, "find": find_songs, "update": update_app}
-    if argv and argv[0] in commands:
+    if argv and argv[0] in {"add", "rm", "find", "update"}:
         try:
-            return commands[argv[0]](argv[1:])
+            if argv[0] == "update":
+                return update_app(argv[1:])
+            return run_state_command(argv[0], argv[1:])
         except (OSError, ValueError, EOFError) as exc:
             print_message(f"Erro: {exc}", file=sys.stderr)
             return 2
@@ -643,7 +712,10 @@ def main(argv=None):
         if args.diagnose:
             return 0 if media.check_tools() else 1
         if args.resume is True and (not args.file or Path(args.file).suffix.casefold() == ".json"):
-            return resume_queue(args)
+            with lock_state() as state:
+                if not args.file:
+                    migrate_legacy_state(state)
+                return resume_queue(args)
         manifest_path = Path(args.file).expanduser() if args.file else (args.validate or args.resume).expanduser()
         manifest = read_song_list(manifest_path, allow_invalid_links=not args.validate)
         destination = args.destination.expanduser() if args.destination else music_directory()
@@ -660,7 +732,9 @@ def main(argv=None):
             manifest["_auto_names"] = True
             manifest["_ask_missing_name"] = not args.yes
         choose_concurrency(manifest, args)
-        return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=not args.yes)) else 1
+        with lock_state() as state:
+            migrate_legacy_state(state)
+            return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=not args.yes)) else 1
     except (OSError, ValueError, EOFError) as exc:
         print_message(f"Erro: {exc}", file=sys.stderr)
         return 2

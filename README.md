@@ -2,7 +2,7 @@
 
 Aplicativo de terminal para organizar remessas de áudio de conteúdo que você pode baixar. Uma URL acessível não garante autorização de uso ou sucesso do download. Respeite os direitos do titular e os termos da plataforma.
 
-[Comandos e flags](#comandos-e-flags) · [Instalação](#instalação-ubuntulinux) · [Formatos de entrada](#uso) · [Concorrência na prática](#concorrência-na-prática) · [Roteiro de estudo](#roteiro-de-estudo) · [Como contribuir](#como-contribuir)
+[Comandos e flags](#comandos-e-flags) · [Instalação](#instalação-ubuntulinux) · [Formatos de entrada](#uso) · [Logs e dados de retomada](#logs-e-dados-de-retomada) · [Concorrência na prática](#concorrência-na-prática) · [Roteiro de estudo](#roteiro-de-estudo) · [Como contribuir](#como-contribuir)
 
 ## Comandos e flags
 
@@ -17,9 +17,11 @@ Aplicativo de terminal para organizar remessas de áudio de conteúdo que você 
 | Buscar faixas de um álbum | `musics find album` | Lista as faixas e oferece baixá-las ou salvar os links em CSV. |
 | Buscar uma lista e escolher versões | `musics find -f lista.txt --review` | Permite comparar as versões no navegador e salva as escolhas em `lista_find.csv`. |
 | Retomar a primeira pendência | `musics -r` | Usa a primeira faixa da fila. |
-| Retomar a fila inteira | `musics -r -f` | Retoma as pendências em `downloads/retomada.json`. |
+| Retomar a fila inteira | `musics -r -f` | Retoma todas as pendências da fila padrão. |
 | Retomar um arquivo específico | `musics -r -f lista.csv` | Aceita CSV, TXT ou um arquivo de retomada JSON. |
 | Remover faixas | `musics rm` ou `musics rm -f lista.csv` | Mostra os áudios encontrados e pede confirmação. |
+| Limpar os dados do aplicativo | `musics rm --cache` | Pede confirmação para apagar logs, histórico e fila, preservando a estrutura de pastas. |
+| Excluir a pasta de estado | `musics rm --cache -F` | Apaga a pasta de estado inteira sem pedir confirmação. |
 
 | Flag curta | Flag longa | Uso |
 | --- | --- | --- |
@@ -29,6 +31,8 @@ Aplicativo de terminal para organizar remessas de áudio de conteúdo que você 
 | `-c N` | `--conversions N` | Limita conversões simultâneas. Padrão 2. |
 | | `--review` | Em `find`, permite escolher a versão de cada faixa. |
 | | `--details` | Em `update`, exibe a saída do Git e do pipx em tempo real. |
+| | `--cache` | Em `rm`, limpa os arquivos da pasta de estado. |
+| `-F` | `--force` | Com `rm --cache`, exclui a pasta de estado inteira sem pedir confirmação. |
 | `-y` | `--yes` | Confirma a operação automaticamente. Use com cuidado em `rm`. Não combina com `--review`. |
 | `-dg` · `-v` · `-r` | `--diagnose` · `--validate` · `--resume` | Formas longas das operações principais. |
 | `-h` | `--help` | Mostra a ajuda geral ou a do subcomando. |
@@ -154,7 +158,7 @@ Depois da lista, escolha `1` para baixar as faixas disponíveis, `2` para salvar
 
 ### Retomada de falhas e interrupções
 
-O programa mantém automaticamente `downloads/retomada.json` no diretório de onde você executa os comandos. Essa fila reúne faixas pendentes de diferentes remessas (CSV, TXT ou cadastro interativo), incluindo falhas de download, conversão e publicação do áudio. Cada item preserva álbum, nome, URL, formato, qualidade, configurações e destino. A fila é atualizada a cada resultado: faixas concluídas são removidas; falhas e faixas interrompidas permanecem. Execute no mesmo diretório para encontrar a fila padrão.
+A fila padrão fica em `retomada.json` na pasta de estado do aplicativo e pode ser retomada de qualquer diretório. Ela reúne faixas pendentes de diferentes remessas (CSV, TXT ou cadastro interativo), incluindo falhas de download, conversão e publicação do áudio. Cada item preserva álbum, nome, URL, formato, qualidade, configurações e destino. A cada resultado, faixas concluídas saem da fila e faixas com falhas ou interrupções permanecem pendentes.
 
 ```bash
 musics -r                         # retoma somente a primeira faixa pendente
@@ -163,7 +167,7 @@ musics -r -f outra/retomada.json # retoma uma fila indicada
 musics -r -f lista.csv          # retoma uma lista CSV (também aceita TXT)
 ```
 
-Use `-y` para dispensar a confirmação ou `-de PASTA` para escolher outro destino. Se não houver pendências, o programa informa isso e encerra sem baixar. O arquivo JSON é gerenciado pelo programa; conserve-o separado dos logs de sessão. Os arquivos de retomada são criados a partir das execuções desta versão; falhas anteriores podem ser processadas novamente com a lista original para entrar na fila.
+Use `-y` para dispensar a confirmação ou `-de PASTA` para escolher outro destino. Se não houver pendências, o programa informa isso e encerra sem baixar. O programa gerencia esse arquivo JSON e guarda os logs de sessão em pastas separadas.
 
 O programa pula páginas de busca e outros links que não apontam diretamente para um vídeo do YouTube. A consulta de metadados tem um limite de 45 segundos e o download tem um limite de 5 minutos por tentativa. Ao atingir esse prazo, a faixa vai para a fila de retomada e o programa continua com as demais.
 
@@ -206,9 +210,9 @@ music add -f               # pergunta o caminho do arquivo
 music add -f lista.csv -y  # dispensa a confirmação da importação
 ```
 
-Os nomes de álbum podem se repetir entre linhas; as faixas serão agrupadas na mesma pasta. Se o nome de uma música se repetir no mesmo álbum, o programa avisa e ignora as ocorrências posteriores, preservando a primeira. Também é possível usar `-de PASTA` para escolher outro destino. Uma nova execução com a mesma lista retoma faixas concluídas pelo mesmo comando; os logs e o estado ficam em `downloads/`.
+Os nomes de álbum podem se repetir entre linhas; as faixas serão agrupadas na mesma pasta. Se o nome de uma música se repetir no mesmo álbum, o programa avisa e ignora as ocorrências posteriores, preservando a primeira. Também é possível usar `-de PASTA` para escolher outro destino. Uma nova execução com a mesma lista reaproveita o histórico das faixas concluídas.
 
-Os áudios são salvos na pasta de músicas do usuário (`Músicas/<álbum>` no Windows em português; no Linux, segue `XDG_MUSIC_DIR`; no macOS, `~/Music`). Use `-de /caminho/para/musicas` ou `--destination` para escolher outra pasta base. Os logs ficam em `downloads/<nome-da-lista>-<id>/sessoes/` no diretório de onde o comando é executado. O identificador evita misturar remessas com nomes de arquivo iguais em locais diferentes. O programa mantém somente as três sessões mais recentes de logs; as antigas são removidas automaticamente após a execução. O estado `downloads/<nome-da-lista>-<id>/resultado.json` fica separado dos logs e é preservado para permitir `-r`. Não edite esse arquivo manualmente. A opção `-y`/`--yes` dispensa a pergunta interativa, mas somente use para arquivos cujo conteúdo você conhece.
+Os áudios são salvos na pasta de músicas do usuário (`Músicas/<álbum>` no Windows em português; no Linux, segue `XDG_MUSIC_DIR`; no macOS, `~/Music`). Use `-de /caminho/para/musicas` ou `--destination` para escolher outra pasta base. A opção `-y`/`--yes` dispensa a pergunta interativa, mas somente use para arquivos cujo conteúdo você conhece.
 
 ### Remover músicas
 
@@ -220,15 +224,31 @@ music rm -f lista.txt -de ./audio # escolhe a pasta base
 music rm -f lista.csv     -y       # mostra o plano e exclui sem perguntar
 ```
 
-`musics rm` também funciona. O programa mostra os caminhos encontrados e pede confirmação antes de excluir definitivamente. Se o nome mudou durante o download, execute a remoção no mesmo diretório da execução original para aproveitar o histórico em `downloads/`. O programa também usa o título encontrado pelo `find` e reconhece nomes com número e artista no formato `12 - Música - Artista.mp3`. Se a busca por nome deixar dúvida entre faixas diferentes, o programa avisa e pede que você use o link original ou o nome completo. A remoção é restrita a arquivos de áudio na pasta do álbum e ignora links simbólicos.
+`musics rm` também funciona. O programa mostra os caminhos encontrados e pede confirmação antes de excluir definitivamente. Se o nome mudou durante o download, o programa consulta o histórico na pasta de estado para localizar a faixa. O programa também usa o título encontrado pelo `find` e reconhece nomes com número e artista no formato `12 - Música - Artista.mp3`. Se a busca por nome deixar dúvida entre faixas diferentes, o programa avisa e pede que você use o link original ou o nome completo. A remoção é restrita a arquivos de áudio na pasta do álbum e ignora links simbólicos.
 
 É possível reutilizar as listas de `add` e os CSV gerados por `find`. No CSV, informe o `album` e pelo menos uma coluna `nome` ou `url`. No TXT, use `álbum | nome`, `álbum | URL` ou `álbum | nome | URL`. As flags de concorrência de `add` são aceitas por `rm` por compatibilidade, mas a exclusão é sequencial. A remoção não exige yt-dlp ou FFmpeg.
 
 **Mudança de comandos:** `-dir`/`--directory` foram substituídas por `-f`/`--file`. `-d`/`--download` foram removidas; use `music add -f lista.csv` para baixar remessas. Na retomada, use `musics -r -f [ARQUIVO]`.
 
+### Logs e dados de retomada
+
+No Ubuntu, o MusicDownloads guarda os logs, o histórico de downloads e a fila de retomada em `~/.local/state/musicdownloads/`. Se `XDG_STATE_HOME` for um caminho absoluto, usa `$XDG_STATE_HOME/musicdownloads/`.
+
+Cada lista tem uma pasta `<nome-da-lista>-<id>/` dentro da pasta de estado. O identificador distingue listas de mesmo nome em caminhos diferentes. O programa guarda as três sessões de log mais recentes em `sessoes/` e registra os resultados em `resultado.json`. A fila `retomada.json` reúne as pendências de todas as remessas.
+
+Para trazer dados de uma versão anterior, execute `musics -r -f` no diretório que contém a antiga pasta `downloads/`. O aplicativo importa seu histórico e os logs reconhecidos, reúne as pendências com as da fila atual e depois oferece retomá-las. Repita esse passo em cada diretório que tiver dados antigos.
+
+```bash
+musics rm --cache     # pede confirmação e limpa os arquivos
+musics rm --cache -y  # limpa os arquivos sem perguntar
+musics rm --cache -F  # exclui a pasta de estado inteira sem perguntar
+```
+
+A limpeza apaga logs, histórico e a fila de faixas pendentes da pasta de estado. Os áudios ficam na biblioteca de músicas ou na pasta escolhida com `-de`.
+
 ### Variações e erros ao digitar flags
 
-As flags aceitam um ou dois hífens e letras maiúsculas ou minúsculas: `--f`, `-file`, `-validate` e `--VALIDATE` funcionam como suas formas documentadas. Hífens tipográficos copiados de mensagens (`–` e `—`) também são reconhecidos. Isso vale para `music add` e para as operações de `musics`, inclusive retomada. Caminhos e valores preservam sua escrita original; para um nome de arquivo que começa com hífen, use `--file=-lista.csv` ou um caminho como `./-lista.csv`.
+As flags aceitam variantes com um ou dois hífens e letras maiúsculas ou minúsculas. Por exemplo, `--f`, `-file`, `-validate` e `--VALIDATE` funcionam como suas formas documentadas. Em `rm`, a flag curta `-F` indica a exclusão da pasta de estado e `-f` indica o arquivo de entrada. Hífens tipográficos copiados de mensagens (`–` e `—`) também são reconhecidos. Isso vale para `music add` e para as operações de `musics`, inclusive retomada. Caminhos e valores preservam sua escrita original; para um nome de arquivo que começa com hífen, use `--file=-lista.csv` ou um caminho como `./-lista.csv`.
 
 Se você escrever `musics --validte lista.csv`, o programa informa que a flag é desconhecida e sugere `--validate`. Erros de escrita recebem sugestões para você escolher e executar novamente; abreviações parciais e flags curtas combinadas, como `-dy`, não são aceitas. Quando faltar um valor ou houver conflito entre operações, a mensagem explica o problema em português.
 
