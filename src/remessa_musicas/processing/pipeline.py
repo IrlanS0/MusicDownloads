@@ -24,7 +24,8 @@ from .state import (
     state_directory,
     write_state,
 )
-from ..terminal import log_message
+from ..messages import show_batch_result
+from ..terminal import track_log
 
 
 # Registra a etapa atual para refletir o uso real das filas na barra de progresso.
@@ -38,6 +39,8 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
     try:
         validate_video_link(song["url"])
     except ValueError as exc:
+        name = song["name"] or song["url"] or "(link vazio)"
+        track_log(name, f"falha: {exc}", role="error", file=sys.stderr)
         return {"status": "falhou", "error": str(exc), "repair_link": True}
     key = song["key"]
     album_destination = destination / song["album"]
@@ -57,7 +60,7 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
             info = {}
             timed_out = False
             if not song.get("manual_name"):
-                log_message(f"[{status_name}] consultando informações no YouTube")
+                track_log(status_name, "consultando informações no YouTube", role="detail")
                 async with download_limit:
                     song_stage(stages, song, "download")
                     try:
@@ -67,7 +70,8 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                         await media.process([*command, song["url"]], log)
                     except (OSError, RuntimeError) as exc:
                         timed_out = isinstance(exc, media.DownloadTimeout)
-                        log_message(f"[{status_name}] consulta incompleta: {exc}", file=sys.stderr)
+                        track_log(status_name, f"consulta incompleta: {exc}",
+                                  role="error" if timed_out else "warning", file=sys.stderr)
                     try:
                         info = json.loads((temp / "metadata.info.json").read_text(encoding="utf-8"))
                     except (OSError, ValueError):
@@ -78,7 +82,7 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
             title, artist = track_names(info if isinstance(info, dict) else {}, song.get("manual_name") or name)
             if not title:
                 error = "título não encontrado; faixa guardada para retomada"
-                log_message(f"[{status_name}] {error}", file=sys.stderr)
+                track_log(status_name, error, role="error", file=sys.stderr)
                 return {"status": "falhou", "error": error, "missing_name": True}
             name = indexed_name(song["index"], title, artist)
             tags = ["-metadata", f"title={title}", "-metadata", f"artist={artist}",
@@ -86,7 +90,7 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
         for attempt in range(1, manifest["config"]["attempts"] + 1):
             downloading = True
             try:
-                log_message(f"[{name}] download (tentativa {attempt})")
+                track_log(name, f"download (tentativa {attempt})", role="detail")
                 async with download_limit:
                     song_stage(stages, song, "download")
                     await media.process(["yt-dlp", "--ignore-config", "--no-playlist", "--no-overwrites", "--concurrent-fragments", "1", "-f", "bestaudio/best", "-o", str(temp / "audio.%(ext)s"), song["url"]], log)
@@ -98,7 +102,7 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                 downloading = False
                 async with convert_limit:
                     song_stage(stages, song, "conversao")
-                    log_message(f"[{name}] conversão")
+                    track_log(name, "conversão", role="detail")
                     fmt = manifest["format"]
                     extension = source.suffix if fmt == "original" else "." + fmt
                     target = album_destination / (name + extension)
@@ -122,14 +126,14 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
                         if target.exists() or target.is_symlink():
                             raise RuntimeError(f"destino já existe: {target}; não foi sobrescrito")
                         os.replace(local_staging, target)
-                log_message(f"[{name}] concluído: {target}")
+                track_log(name, f"concluído: {target}", role="success")
                 return {"status": "concluido", "album": song["album"], "file": target.name, "seconds": round(time.monotonic() - started, 1)}
             except asyncio.CancelledError:
                 raise
             except (OSError, RuntimeError) as exc:
                 song_stage(stages, song, "fila")
                 error = str(exc)
-                log_message(f"[{name}] falha: {error}", file=sys.stderr)
+                track_log(name, f"falha: {error}", role="error", file=sys.stderr)
                 if not isinstance(exc, media.DownloadTimeout) and attempt < manifest["config"]["attempts"] and not (album_destination / (name + ("." + manifest["format"] if manifest["format"] != "original" else ""))).exists():
                     await asyncio.sleep(manifest["config"]["delay"] * attempt)
                     continue
@@ -183,7 +187,7 @@ async def execute(manifest, destination, resume, logs=None, *, stages=None):
     for song in manifest["songs"]:
         previous = state.get(song["key"])
         if resume and completed_song(song, previous, destination):
-            log_message(f"[{song['name'] or previous['file']}] já concluído")
+            track_log(song["name"] or previous["file"], "já concluído", role="success")
             song_stage(stages, song, "concluido")
             queue["items"].remove(retry_entry(song, manifest, destination, logs))
             write_state(retry_path, queue)
@@ -211,9 +215,7 @@ async def execute(manifest, destination, resume, logs=None, *, stages=None):
         prune_sessions(sessions)
     current = [state.get(song["key"]) for song in manifest["songs"]]
     counts = {status: sum(isinstance(row, dict) and row.get("status") == status for row in current) for status in ("concluido", "falhou")}
-    log_message(f"Resultado: {counts['concluido']} concluídos, {counts['falhou']} falhos. Relatório: {state_path}")
-    if queue["items"]:
-        log_message(f"Retomada: {retry_path} — use 'musics -r' ou 'musics -r -f'.")
+    show_batch_result(counts["concluido"], counts["falhou"], state_path, session, retry_path if queue["items"] else None)
     return not counts["falhou"]
 
 
@@ -223,6 +225,6 @@ async def named_task(song, manifest, destination, dl_limit, cv_limit, logs, stag
         result = await run_song(song, manifest, destination, dl_limit, cv_limit, logs, stages=stages)
     except OSError as exc:
         name = song["name"] or song["url"]
-        log_message(f"[{name}] falha: {exc}", file=sys.stderr)
+        track_log(name, f"falha: {exc}", role="error", file=sys.stderr)
         result = {"status": "falhou", "error": str(exc)}
     return song, result

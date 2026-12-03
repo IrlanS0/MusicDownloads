@@ -865,6 +865,30 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(children[0].returncode)
             self.assertIn("excedeu o prazo", log.read_text())
 
+    # Separa dados estruturados da saída humana e adiciona cada execução ao log.
+    async def test_subprocess_log_keeps_readable_records_and_preserves_stdout(self):
+        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryFile() as output:
+            log = Path(temp) / "execucao.log"
+            capture = (
+                "import sys; print('{\"entries\": []}'); "
+                "print('\\x1b[33mAtenção\\x1b[0m', file=sys.stderr)"
+            )
+            await process([sys.executable, "-c", capture], log, stdout=output)
+            output.seek(0)
+            self.assertEqual(json.load(output), {"entries": []})
+
+            failed = "import sys; print('\\x1b[31mFalhou\\x1b[0m', file=sys.stderr); sys.exit(7)"
+            with self.assertRaisesRegex(RuntimeError, "código 7"):
+                await process([sys.executable, "-c", failed], log)
+            report = log.read_text(encoding="utf-8")
+            self.assertNotIn("\x1b", report)
+            self.assertNotIn('{"entries": []}', report)
+            self.assertEqual(report.count("Ferramenta:"), 2)
+            self.assertEqual(report.count("Saída da ferramenta:"), 2)
+            self.assertLess(report.index("Atenção"), report.index("Resultado: concluído"))
+            self.assertLess(report.index("Resultado: concluído"), report.index("Falhou"))
+            self.assertLess(report.index("Falhou"), report.index("Resultado: falhou (código 7)"))
+
     # A capa deve preservar todos os pacotes de áudio e os metadados do MP3.
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg e FFprobe necessários")
     async def test_attach_cover_preserves_complete_audio(self):
