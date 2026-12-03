@@ -12,6 +12,7 @@ Aplicativo de terminal para organizar remessas de áudio de conteúdo que você 
 | Verificar a instalação | `musics -dg` | Verifica yt-dlp, FFmpeg e FFprobe. |
 | Validar uma remessa | `musics -v lista.csv` | Confere a estrutura e as entradas de uma lista CSV ou TXT. |
 | Baixar por link | `musics add` | Pede o álbum e o link da faixa. |
+| Baixar vários links no mesmo álbum | `musics add -re` | Pede o álbum uma vez e recebe um link por linha. |
 | Baixar uma lista | `musics add -f lista.csv` | Importa CSV ou TXT. |
 | Buscar pelo título | `musics find` | Pede o nome da faixa e oferece o download. |
 | Buscar faixas de um álbum | `musics find album` | Lista as faixas e oferece baixá-las ou salvar os links em CSV. |
@@ -26,6 +27,7 @@ Aplicativo de terminal para organizar remessas de áudio de conteúdo que você 
 | Flag curta | Flag longa | Uso |
 | --- | --- | --- |
 | `-f [ARQUIVO]` | `--file [ARQUIVO]` | Lê uma lista em `add`, `find` ou `rm`. Sem caminho, pergunta pelo arquivo. Em `-r -f`, usa a fila padrão. |
+| `-re` | `--repeat` | Em `add`, recebe vários links para o mesmo álbum. Incompatível com `-f`. |
 | `-de PASTA` | `--destination PASTA` | Define a pasta base para baixar, retomar ou remover. |
 | `-dl N` | `--downloads N` | Limita downloads simultâneos e buscas em `find`. Padrão 5. |
 | `-c N` | `--conversions N` | Limita conversões simultâneas. Padrão 2. |
@@ -179,13 +181,17 @@ Ao interromper com Ctrl+C, arquivos temporários são descartados. `musics -r AR
 
 ### Adição interativa e importação de listas
 
-Execute `musics add` e informe o nome da pasta (álbum) e o link do YouTube. O yt-dlp consulta o título, o artista e, quando disponível para MP3, a miniatura. O arquivo sai como `1 - Nome da música - Artista.mp3`. Em cada pasta, o programa usa o primeiro número disponível. Uma lista de 59 faixas em uma pasta vazia reserva os números de 1 a 59 na ordem da lista. Uma faixa pendente mantém sua posição quando o link é corrigido, mesmo se for baixada depois das outras. O formato padrão é MP3 a 192 kb/s.
+Para baixar uma faixa, execute `musics add` e informe o álbum e o link do YouTube.
+
+Para baixar várias faixas no mesmo álbum, use `musics add -re` (ou `musics add --repeat`). Informe o álbum uma vez e cole um link por linha. Pressione Enter em uma linha vazia para processar todos os links como uma única remessa, na ordem informada. Se você pressionar Enter sem informar links, o comando encerra.
+
+O yt-dlp consulta o título, o artista e, quando disponível para MP3, a miniatura. O arquivo sai como `1 - Nome da música - Artista.mp3`. Em cada pasta, o programa usa o primeiro número disponível. Uma lista de 59 faixas em uma pasta vazia reserva os números de 1 a 59 na ordem da lista. Uma faixa pendente mantém sua posição quando o link é corrigido, mesmo se for baixada depois das outras. O formato padrão é MP3 a 192 kb/s.
 
 A padronização remove marcadores como “Official Video”, “Clipe Oficial” e “Lyrics” e normaliza espaços. Preserva indicações como “Ao vivo” e “Acústico” e coloca participações junto ao artista. Se não houver artista nos dados nem no título do vídeo, o arquivo usa “Artista desconhecido”. O MP3 recebe as tags e a miniatura como capa quando ela puder ser incorporada.
 
 O formato `original` preserva o contêiner de áudio obtido, como `.webm` ou `.m4a`. Nos demais formatos, a conversão pode perder qualidade. Um bitrate maior não recupera detalhes ausentes da fonte.
 
-Para várias faixas, crie um arquivo CSV UTF-8 com o cabeçalho `album,url`. A coluna opcional `nome` fornece um título de reserva se a consulta não encontrar um.
+Para importar faixas com `musics add -f`, crie um arquivo CSV UTF-8 com o cabeçalho `album,url`. A coluna opcional `nome` fornece um título de reserva se a consulta não encontrar um.
 
 ```csv
 album,url
