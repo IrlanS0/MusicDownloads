@@ -6,8 +6,6 @@ from pathlib import Path
 import re
 import sys
 
-import yaml
-
 from .manifest import safe_name, song_key, video_identity
 from .metadata import clean_title
 from .search import search_words
@@ -41,19 +39,8 @@ def read_removal_list(path):
                 if not url and name.startswith("https://"):
                     name, url = "", name
                 rows.append((album, name, url, None))
-        elif path.suffix.casefold() in {".yaml", ".yml"}:
-            data = yaml.safe_load(source)
-            if not isinstance(data, dict) or not isinstance(data.get("albuns"), list):
-                raise ValueError("YAML de remoção deve conter albuns com nome e musicas")
-            for album in data["albuns"]:
-                if not isinstance(album, dict) or not isinstance(album.get("musicas"), list):
-                    raise ValueError("álbum inválido no YAML de remoção")
-                for song in album["musicas"]:
-                    if not isinstance(song, dict):
-                        raise ValueError("música inválida no YAML de remoção")
-                    rows.append((album.get("nome"), song.get("nome"), song.get("url") or "", None))
         else:
-            raise ValueError("use um arquivo CSV, TXT ou YAML para remover músicas")
+            raise ValueError("use um arquivo CSV ou TXT para remover músicas")
     if not rows:
         raise ValueError("a lista de remoção está vazia")
     return rows

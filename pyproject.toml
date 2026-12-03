@@ -7,7 +7,7 @@ name = "remessa-musicas"
 version = "0.1.0"
 description = "Gerenciador de remessas de audio no terminal"
 requires-python = ">=3.11"
-dependencies = ["PyYAML>=6,<7", "yt-dlp[default]>=2026.1"]
+dependencies = ["yt-dlp[default]>=2026.1"]
 
 [project.scripts]
 music = "remessa_musicas.cli:main"
