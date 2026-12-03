@@ -242,6 +242,8 @@ No Ubuntu, o MusicDownloads guarda os logs, o histórico de downloads e a fila d
 
 Cada lista tem uma pasta `<nome-da-lista>-<id>/` dentro da pasta de estado. O identificador distingue listas de mesmo nome em caminhos diferentes. O programa guarda as três sessões de log mais recentes em `sessoes/` e registra os resultados em `resultado.json`. A fila `retomada.json` reúne as pendências de todas as remessas.
 
+O resumo da remessa indica o caminho do relatório e da sessão. O diagnóstico de cada faixa fica no arquivo `execucao.log` dentro da pasta da sessão. Buscas registram seus diagnósticos em `busca.log`. Os logs de diagnóstico são arquivos de texto UTF-8, com um bloco por execução do yt-dlp ou do FFmpeg. Cada bloco registra o horário em UTC, a operação, o resultado e a duração.
+
 Para trazer dados de uma versão anterior, execute `musics -r -f` no diretório que contém a antiga pasta `downloads/`. O aplicativo importa seu histórico e os logs reconhecidos, reúne as pendências com as da fila atual e depois oferece retomá-las. Repita esse passo em cada diretório que tiver dados antigos.
 
 ```bash
@@ -280,7 +282,9 @@ Cada etapa tem seu próprio semáforo. Com `-dl 5 -c 2`, até cinco faixas podem
 
 Em cada execução, o padrão é **5 downloads ou buscas e 2 conversões em paralelo**. Para mudar os limites, informe `-dl N` e `-c N` no comando, inclusive ao retomar faixas pendentes. O programa aplica os limites sem perguntar e ignora valores antigos de concorrência na fila de retomada.
 
-Durante o processamento, a barra mostra `D` e `C`, com as tarefas ativas em cada etapa em relação ao limite escolhido. A porcentagem acompanha faixas encerradas, incluindo sucessos e falhas. Saídas redirecionadas e `TERM=dumb` usam mensagens simples. `NO_COLOR=1` desativa as cores, e terminais sem Unicode recebem caracteres ASCII.
+Durante o processamento, a barra mostra `D` e `C`, com as tarefas ativas em cada etapa em relação ao limite escolhido. A porcentagem acompanha faixas encerradas, incluindo sucessos e falhas.
+
+No terminal interativo, os títulos das faixas aparecem em magenta e os links em ciano. As mensagens identificam sucessos em verde, avisos em amarelo e falhas em vermelho. Após o processamento, o resumo mostra os totais e indica onde consultar os logs e a fila de pendências. Saídas redirecionadas e `TERM=dumb` usam mensagens simples. `NO_COLOR=1` desativa as cores, e terminais sem Unicode recebem caracteres ASCII.
 
 ### Roteiro de estudo
 

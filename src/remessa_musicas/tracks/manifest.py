@@ -7,7 +7,7 @@ import re
 import sys
 from urllib.parse import parse_qs, urlparse
 
-from ..terminal import log_message
+from ..terminal import log_message, song as song_text
 
 
 FORMATS = {"mp3", "m4a", "opus", "original"}
@@ -64,7 +64,8 @@ def unique_song_links(songs):
         if kind != "video" or not re.fullmatch(r"[A-Za-z0-9_-]{11}", value):
             key += (song["name"],)
         if key in seen:
-            log_message(f"Aviso: álbum {song['album']}: link repetido em '{song['name'] or song['url']}'; ignorado (primeira ocorrência mantida).", file=sys.stderr)
+            log_message(f"Aviso: álbum {song['album']}: link repetido em '", song_text(song["name"] or song["url"]),
+                        "'; ignorado (primeira ocorrência mantida).", role="warning", file=sys.stderr)
             ignored.append(song)
         else:
             seen.add(key)
@@ -130,7 +131,8 @@ def validate_manifest(data: dict, *, allow_invalid_links=False) -> dict:
             raw_name = row.get("nome")
             name = "" if raw_name is None or isinstance(raw_name, str) and not raw_name.strip() else safe_name(raw_name)
             if name and name.casefold() in seen_names:
-                log_message(f"Aviso: álbum {album}, item {idx}: música repetida '{name}'; ignorada (primeira ocorrência mantida).", file=sys.stderr)
+                log_message(f"Aviso: álbum {album}, item {idx}: música repetida '", song_text(name),
+                            "'; ignorada (primeira ocorrência mantida).", role="warning", file=sys.stderr)
                 continue
             url = row.get("url")
             if url is None and allow_invalid_links:
