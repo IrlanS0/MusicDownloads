@@ -16,10 +16,12 @@ from ..tracks.metadata import indexed_name, track_names
 from .state import (
     assign_indexes,
     completed_song,
+    default_retry_path,
     pending_identity,
     prune_sessions,
     read_retry_queue,
     retry_entry,
+    state_directory,
     write_state,
 )
 from ..terminal import log_message
@@ -137,6 +139,9 @@ async def run_song(song, manifest, destination, download_limit, convert_limit, l
 
 # Coordena as tarefas concorrentes, a retomada e a persistência dos resultados.
 async def execute(manifest, destination, resume, logs=None, *, stages=None):
+    state_root = state_directory().resolve()
+    if any((destination / song["album"]).resolve().is_relative_to(state_root) for song in manifest["songs"]):
+        raise ValueError(f"escolha um destino de áudio fora do diretório de estado: {state_root}")
     destination.mkdir(parents=True, exist_ok=True)
     logs = logs or destination
     logs.mkdir(parents=True, exist_ok=True)
@@ -148,7 +153,7 @@ async def execute(manifest, destination, resume, logs=None, *, stages=None):
     state = json.loads(state_path.read_text(encoding="utf-8")) if resume and state_path.exists() else {}
     if not isinstance(state, dict):
         raise ValueError("resultado.json inválido")
-    retry_path = manifest.get("_retry_file", Path.cwd() / "downloads" / "retomada.json")
+    retry_path = manifest.get("_retry_file") or default_retry_path()
     queue = read_retry_queue(retry_path)
     songs, ignored = unique_song_links(manifest["songs"])
     if manifest.get("_auto_names"):
