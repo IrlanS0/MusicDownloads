@@ -617,16 +617,19 @@ class CommandTests(unittest.TestCase):
     # Confere o cadastro interativo e o download imediato sem invocar ferramentas externas.
     def test_add_single(self):
         with tempfile.TemporaryDirectory() as temp:
-            values = iter(["Meu álbum", "https://youtu.be/Example0001"])
+            values = ["Meu álbum", "https://youtu.be/Example0001"]
             # Simula o sucesso do processamento da faixa cadastrada no terminal.
             async def fake_execute(*args):
                 return True
 
-            with patch("builtins.input", side_effect=lambda _: next(values)), patch("remessa_musicas.processing.media.check_tools", return_value=True), patch("remessa_musicas.cli.execute_with_loading", side_effect=fake_execute) as run:
+            with patch("builtins.input", side_effect=values) as prompts, patch("remessa_musicas.processing.media.check_tools", return_value=True), patch("remessa_musicas.cli.execute_with_loading", side_effect=fake_execute) as run:
                 self.assertEqual(main(["add", "-de", temp]), 0)
+            self.assertEqual(prompts.call_count, 2)
             manifest, destination, resume, logs = run.call_args.args
+            self.assertEqual(len(manifest["songs"]), 1)
             self.assertEqual(manifest["songs"][0]["album"], "Meu álbum")
             self.assertEqual(manifest["songs"][0]["name"], "")
+            self.assertEqual(manifest["songs"][0]["url"], values[1])
             self.assertEqual(destination, Path(temp))
             self.assertTrue(resume)
             self.assertEqual(logs.parent, self.app_state)
@@ -644,6 +647,64 @@ class CommandTests(unittest.TestCase):
             with patch("remessa_musicas.processing.media.check_tools", return_value=True), patch("remessa_musicas.cli.execute_with_loading", side_effect=fake_execute) as run, patch("builtins.input", return_value="s"):
                 self.assertEqual(main(["add", "-f", str(path)]), 0)
             self.assertEqual(run.call_args.args[0]["albums"], ["Álbum 1", "Álbum 2"])
+
+    # Reúne a sequência em uma única remessa e permite corrigir links após os downloads.
+    def test_add_multiple_links_in_entry_order(self):
+        urls = ["https://youtu.be/OneVideo001", "link inválido", "https://youtu.be/TwoVideo001"]
+        for flag, ending in (("-re", ""), ("--repeat", EOFError)):
+            with (
+                self.subTest(flag=flag),
+                patch("builtins.input", side_effect=["Meu álbum", f" {urls[0]} ", *urls[1:], ending]) as prompts,
+                patch("remessa_musicas.processing.media.check_tools", return_value=True),
+                patch("remessa_musicas.cli.execute_batch", return_value=True) as download,
+            ):
+                self.assertEqual(main(["add", flag, "-de", str(self.test_root)]), 0)
+                self.assertEqual(prompts.call_count, 5)
+                download.assert_awaited_once()
+                [(manifest, destination, _)] = download.call_args.args[0]
+                self.assertEqual(destination, self.test_root)
+                self.assertEqual(manifest["albums"], ["Meu álbum"])
+                self.assertEqual([(song["album"], song["url"]) for song in manifest["songs"]],
+                                 [("Meu álbum", url) for url in urls])
+                self.assertTrue(download.call_args.kwargs["offer_repair"])
+
+    # Encerra uma lista vazia sem verificar ferramentas nem iniciar o processamento.
+    def test_add_without_links(self):
+        for value in ("", "   ", EOFError):
+            with (
+                self.subTest(value=value),
+                patch("builtins.input", side_effect=["Álbum", value]),
+                patch("remessa_musicas.processing.media.check_tools") as tools,
+                patch("remessa_musicas.cli.execute_batch") as download,
+            ):
+                self.assertEqual(main(["add", "-re"]), 0)
+                tools.assert_not_called()
+                download.assert_not_called()
+
+    # Preserva o erro de entrada encerrada antes de informar o álbum.
+    def test_add_eof_before_album(self):
+        with (
+            patch("builtins.input", side_effect=EOFError),
+            patch("sys.stderr", new_callable=io.StringIO) as errors,
+            patch("remessa_musicas.processing.media.check_tools") as tools,
+        ):
+            self.assertEqual(main(["add", "-re"]), 2)
+        self.assertIn("Erro:", errors.getvalue())
+        tools.assert_not_called()
+
+    # Aceita os dois nomes da opção de repetição e rejeita o uso com arquivos.
+    def test_add_repeat_flags(self):
+        parser = build_add_parser()
+        self.assertFalse(parser.parse_args([]).repeat)
+        for repeat in ("-re", "--repeat"):
+            with self.subTest(repeat=repeat):
+                self.assertTrue(parser.parse_args([repeat]).repeat)
+                for file in ("-f", "--file"):
+                    with patch("sys.stderr", new_callable=io.StringIO) as errors:
+                        with self.assertRaises(SystemExit) as error:
+                            parser.parse_args([repeat, file, "lista.csv"])
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn("não pode ser usado com", errors.getvalue())
 
     # Verifica aliases e conflitos nas flags com prefixos compartilhados.
     def test_flags(self):

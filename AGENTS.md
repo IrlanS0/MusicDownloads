@@ -16,7 +16,8 @@ O programa deve ser um orquestrador robusto de ferramentas locais. Nao automatiz
 - Interface de terminal: preferencialmente Rich.
 - CLI: argparse ou Typer, escolhendo uma unica opcao durante a implementacao.
 - Comandos planejados:
-  - `music add` / `musics add`: coleta album e URL e consulta os metadados da faixa pelo yt-dlp.
+  - `music add` / `musics add`: pergunta o album e o link de uma faixa e consulta os metadados pelo yt-dlp.
+  - `musics add -re` / `musics add --repeat`: pergunta o album uma vez e recebe um link por linha. Enter em uma linha vazia encerra a coleta. Processar todos os links em uma remessa na ordem informada. Encerrar sem baixar se a lista estiver vazia. Rejeitar o uso de `-re` com `-f`.
   - `music rm` / `musics rm`: pergunta album e nome para remover audio; `rm -f [arquivo]` aceita CSV/TXT com URLs opcionais. Mostrar arquivos e confirmar antes de excluir (ou usar -y); nao seguir links simbolicos, nao excluir pastas/logs/outros tipos de arquivo. Flags de concorrencia aceitas por compatibilidade, sem efeito na exclusao sequencial.
   - `musics rm --cache` limpa os arquivos da pasta de estado apos confirmacao, preservando a estrutura de pastas. `-y` dispensa a confirmacao. `-F` ou `--force` exclui a pasta de estado inteira sem perguntar. Limitar a limpeza a pasta de estado do aplicativo, sem seguir links simbolicos.
   - `music add -f <arquivo>`: importa faixas agrupadas por album. O nome e opcional em CSV e TXT e serve como reserva se a consulta nao fornecer titulo. `-f` sem argumento pergunta o caminho.
