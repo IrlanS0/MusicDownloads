@@ -16,7 +16,7 @@ from unittest.mock import ANY, patch
 from remessa_musicas.cli import build_parser, build_add_parser, main, music_directory, choose_concurrency
 from remessa_musicas.tracks.manifest import manifest_from_rows, read_song_list, song_key
 from remessa_musicas.processing.pipeline import execute, run_song
-from remessa_musicas.processing.state import assign_indexes, prune_sessions, retry_entry
+from remessa_musicas.processing.state import assign_indexes, lock_state, prune_sessions, retry_entry, state_directory
 from remessa_musicas.processing.media import DownloadTimeout, attach_cover, process
 from remessa_musicas.tracks.metadata import track_names
 from remessa_musicas.tracks.search import search_songs
@@ -24,6 +24,13 @@ from remessa_musicas.terminal import loading_indicator, loading_line
 
 
 class CommandTests(unittest.TestCase):
+    # Usa um diretório de estado isolado para cada comando de teste.
+    def setUp(self):
+        self.test_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.state_home = self.test_root / "state"
+        self.app_state = self.state_home / "musicdownloads"
+        self.enterContext(patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state_home)}))
+
     # Importa nome de arquivo com número e vírgulas e envia só o título e o artista à busca.
     def test_find_accepts_copied_filenames_in_list_order(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -253,7 +260,7 @@ class CommandTests(unittest.TestCase):
 
             with patch("pathlib.Path.cwd", return_value=root), patch("remessa_musicas.processing.media.check_tools", return_value=True), patch("remessa_musicas.processing.media.process", fake_process), patch("sys.stdin.isatty", return_value=False):
                 self.assertEqual(main(["add", "-f", str(source), "-de", str(destination), "-y"]), 1)
-                saved = root / "downloads" / "retomada.json"
+                saved = self.app_state / "retomada.json"
                 [pending] = json.loads(saved.read_text())["items"]
                 self.assertEqual((pending["name"], pending["index"]), ("", 1))
                 self.assertTrue((destination / "Minha pasta" / "2 - Canção (Ao vivo) - Banda feat. Convidada.mp3").exists())
@@ -264,6 +271,7 @@ class CommandTests(unittest.TestCase):
                 self.assertTrue((destination / "Minha pasta" / "1 - Meu título - Artista desconhecido.mp3").exists())
                 self.assertEqual(lookups.count("https://youtu.be/Missing0001"), 2)
                 self.assertEqual(main(["add", "-f", str(source), "-de", str(destination), "-y"]), 0)
+            self.assertFalse((root / "downloads").exists())
 
     # Exclui somente os áudios pedidos e respeita o cancelamento interativo.
     def test_remove_single_and_cancel(self):
@@ -307,7 +315,7 @@ class CommandTests(unittest.TestCase):
                     self.assertEqual(main(["rm", "-de", str(base), "-y"]), 2)
             self.assertTrue((outside / "Faixa.mp3").exists())
 
-    # Exercita histórico antigo, equivalência de links e seleção de versões.
+    # Exercita o histórico compartilhado, equivalência de links e seleção de versões.
     def test_remove_list_resolves_downloaded_names_without_deleting_other_versions(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -330,7 +338,7 @@ class CommandTests(unittest.TestCase):
                     "10 - Faixa ambígua - Outra banda.mp3")
             for name in (*selected, *kept):
                 (album / name).write_bytes(b"mp3")
-            logs = root / "downloads" / "lote"
+            logs = self.app_state / "lote"
             logs.mkdir(parents=True)
             report = {
                 song_key("Álbum", "Consulta original", url): {
@@ -346,6 +354,107 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(main(["rm", "-f", str(source), "-de", str(base), "-y"]), 0)
             self.assertEqual({file.name for file in album.iterdir()}, set(kept))
             self.assertIn("mais de uma faixa", err.getvalue())
+
+    # Usa apenas um caminho absoluto da configuração XDG e respeita o padrão do Ubuntu.
+    def test_state_directory_respects_absolute_xdg_state_home(self):
+        self.assertEqual(state_directory(), self.app_state)
+        self.assertFalse(self.app_state.exists())
+        home = self.test_root / "home"
+        with patch("pathlib.Path.home", return_value=home):
+            for value in ("", "estado-relativo"):
+                with self.subTest(value=value), patch.dict(os.environ, {"XDG_STATE_HOME": value}):
+                    self.assertEqual(state_directory(), home / ".local" / "state" / "musicdownloads")
+
+    # Cancela a limpeza ou apaga só arquivos, incluindo a fila e os logs aninhados.
+    def test_remove_cache_preserves_directories_and_audio(self):
+        sessions = self.app_state / "lote" / "sessoes"
+        sessions.mkdir(parents=True)
+        queue = self.app_state / "retomada.json"
+        log = sessions / "execucao.log"
+        audio = self.test_root / "Faixa.mp3"
+        queue.write_text('{"version": 1, "items": []}', encoding="utf-8")
+        log.write_text("teste", encoding="utf-8")
+        audio.write_bytes(b"audio")
+        (sessions / "atalho").symlink_to(audio)
+        with patch("builtins.input", return_value="n") as deny:
+            self.assertEqual(main(["rm", "--cache"]), 0)
+        deny.assert_called_once()
+        self.assertTrue(queue.is_file())
+        self.assertTrue(log.is_file())
+        with patch("builtins.input", return_value="s") as confirm:
+            self.assertEqual(main(["rm", "--cache"]), 0)
+        confirm.assert_called_once()
+        self.assertTrue(sessions.is_dir())
+        self.assertEqual(set(self.app_state.rglob("*")), {sessions, sessions.parent})
+        self.assertEqual(audio.read_bytes(), b"audio")
+        with patch("remessa_musicas.processing.media.check_tools") as tools:
+            self.assertEqual(main(["-r", "-f", "-y"]), 0)
+        tools.assert_not_called()
+        self.assertFalse(queue.exists())
+        log.write_text("novo arquivo", encoding="utf-8")
+        with patch("builtins.input") as prompts:
+            self.assertEqual(main(["rm", "--cache", "-y"]), 0)
+        prompts.assert_not_called()
+        self.assertTrue(sessions.is_dir())
+        self.assertFalse(log.exists())
+
+    # Apaga o diretório do aplicativo com -F ou --force, preservando o restante da árvore.
+    def test_remove_cache_force_is_repeatable_and_does_not_follow_links(self):
+        other_app = self.state_home / "outro-app"
+        other_app.mkdir(parents=True)
+        external = other_app / "arquivo.log"
+        external.write_text("preservar", encoding="utf-8")
+        for flag in ("-F", "--force"):
+            with self.subTest(flag=flag), patch("builtins.input") as prompts:
+                self.app_state.mkdir()
+                (self.app_state / "lote").mkdir()
+                (self.app_state / "atalho").symlink_to(other_app, target_is_directory=True)
+                self.assertEqual(main(["rm", "--cache", flag]), 0)
+                self.assertFalse(self.app_state.exists())
+                self.assertEqual(external.read_text(encoding="utf-8"), "preservar")
+                self.assertEqual(main(["rm", "--cache", flag]), 0)
+                prompts.assert_not_called()
+
+    # Impede a limpeza se o próprio diretório do aplicativo for um link.
+    def test_remove_cache_rejects_symlink_as_state_directory(self):
+        self.state_home.mkdir()
+        target = self.test_root / "Músicas"
+        target.mkdir()
+        audio = target / "Faixa.mp3"
+        audio.write_bytes(b"audio")
+        self.app_state.symlink_to(target, target_is_directory=True)
+        for flag in ("-y", "-F"):
+            with self.subTest(flag=flag), patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(main(["rm", "--cache", flag]), 2)
+            self.assertTrue(self.app_state.is_symlink())
+            self.assertEqual(audio.read_bytes(), b"audio")
+
+    # Impede a limpeza enquanto outro comando estiver operando no mesmo estado.
+    @unittest.skipUnless(os.name == "posix", "requer bloqueio de arquivos POSIX")
+    def test_remove_cache_will_not_interrupt_another_command(self):
+        self.app_state.mkdir(parents=True)
+        log = self.app_state / "busca.log"
+        log.write_text("em andamento", encoding="utf-8")
+        with lock_state(), patch("sys.stderr", new_callable=io.StringIO) as errors:
+            self.assertEqual(main(["rm", "--cache", "-F"]), 2)
+            self.assertIn("em andamento", errors.getvalue())
+            self.assertTrue(log.is_file())
+        self.assertEqual(main(["rm", "--cache", "-F"]), 0)
+        self.assertFalse(self.app_state.exists())
+
+    # Mantém -f como opção de arquivo e rejeita combinações ambíguas ou sem efeito.
+    def test_remove_cache_flag_conflicts(self):
+        parser = build_add_parser("rm")
+        self.assertEqual(parser.parse_args(["-f", "lista.csv"]).file, "lista.csv")
+        self.assertEqual(parser.parse_args(["--FILE", "lista.csv"]).file, "lista.csv")
+        for flags in (["-F"], ["--force"], ["--cache", "-f"],
+                      ["--cache", "-de", str(self.test_root)]):
+            with self.subTest(flags=flags), patch("sys.stderr", new_callable=io.StringIO), patch("builtins.input") as prompts:
+                with self.assertRaises(SystemExit) as error:
+                    main(["rm", *flags])
+                self.assertEqual(error.exception.code, 2)
+                prompts.assert_not_called()
+        self.assertFalse(self.app_state.exists())
 
     # Rejeita as flags substituídas sem iniciar qualquer operação.
     def test_removed_flags_are_rejected(self):
@@ -394,6 +503,42 @@ class CommandTests(unittest.TestCase):
                     config = resumed["config"]
                     self.assertEqual((config["downloads"], config["conversions"]), expected)
                     self.assertEqual((config["attempts"], config["delay"]), (7, 12))
+
+    # Importa a fila e o histórico antigos sem substituir pendências nem arquivos pessoais.
+    def test_legacy_state_migrates_from_previous_working_directory(self):
+        cwd = self.test_root / "projeto"
+        legacy = cwd / "downloads"
+        logs = legacy / "lista-12345678"
+        logs.mkdir(parents=True)
+        personal = legacy / "Faixa.mp3"
+        personal.write_bytes(b"audio")
+        destination = self.test_root / "Músicas"
+        manifest = manifest_from_rows([
+            ("Álbum", "Primeira", "https://youtu.be/OneVideo001"),
+            ("Álbum", "Segunda", "https://youtu.be/TwoVideo001"),
+        ])
+        first, second = manifest["songs"]
+        report = {"status": "falhou", "album": "Álbum"}
+        (logs / "resultado.json").write_text(json.dumps({first["key"]: report}), encoding="utf-8")
+        legacy_entry = retry_entry(first, manifest, destination, logs)
+        (legacy / "retomada.json").write_text(
+            json.dumps({"version": 1, "items": [legacy_entry]}), encoding="utf-8"
+        )
+        self.app_state.mkdir(parents=True)
+        current_entry = retry_entry(second, manifest, destination, self.app_state / "lista-87654321")
+        queue = self.app_state / "retomada.json"
+        queue.write_text(json.dumps({"version": 1, "items": [current_entry]}), encoding="utf-8")
+        with patch("pathlib.Path.cwd", return_value=cwd), \
+             patch("remessa_musicas.processing.media.check_tools", return_value=True), \
+             patch("remessa_musicas.cli.execute_batch", return_value=True):
+            self.assertEqual(main(["-r", "-f", "-y"]), 0)
+            self.assertEqual(main(["-r", "-f", "-y"]), 0)
+        imported_logs = self.app_state / logs.name
+        expected = [current_entry, {**legacy_entry, "logs": str(imported_logs)}]
+        items = json.loads(queue.read_text(encoding="utf-8"))["items"]
+        self.assertEqual(items, expected)
+        self.assertEqual(json.loads((imported_logs / "resultado.json").read_text()), {first["key"]: report})
+        self.assertEqual(personal.read_bytes(), b"audio")
 
     # Aceita variantes inequívocas sem alterar nomes de arquivos ou valores com sinais.
     def test_flag_spelling_variants(self):
@@ -463,7 +608,7 @@ class CommandTests(unittest.TestCase):
 
             with patch("pathlib.Path.cwd", return_value=root), patch("sys.stdin.isatty", return_value=False), patch("remessa_musicas.processing.media.check_tools", return_value=True), patch("remessa_musicas.processing.media.process", simulate), patch("builtins.input", side_effect=respond):
                 self.assertEqual(main(["add", "-f", str(source), "-de", str(audio)]), 1)
-            queue = root / "downloads" / "retomada.json"
+            queue = self.app_state / "retomada.json"
             self.assertEqual([item["name"] for item in json.loads(queue.read_text())["items"]], ["Demorada"])
             self.assertTrue((audio / "Álbum" / "1 - Busca - Artista desconhecido.mp3").exists())
             self.assertEqual(len(timed_out), 1)
@@ -484,7 +629,8 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(manifest["songs"][0]["name"], "")
             self.assertEqual(destination, Path(temp))
             self.assertTrue(resume)
-            self.assertIn("downloads/add-", str(logs))
+            self.assertEqual(logs.parent, self.app_state)
+            self.assertTrue(logs.name.startswith("add-"))
 
     # Confere o carregamento de lotes de arquivos e a confirmação antes de baixar.
     def test_add_from_csv(self):
@@ -598,6 +744,22 @@ class ManifestTests(unittest.TestCase):
 
 
 class ExecutionTests(unittest.IsolatedAsyncioTestCase):
+    # Mantém arquivos persistidos no diretório temporário de cada teste.
+    def setUp(self):
+        self.test_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.app_state = self.test_root / "state" / "musicdownloads"
+        self.enterContext(patch.dict(os.environ, {"XDG_STATE_HOME": str(self.app_state.parent)}))
+
+    # Protege os áudios de uma limpeza futura ao rejeitar destinos dentro do estado.
+    async def test_audio_destination_cannot_overlap_app_state(self):
+        for destination, album in ((self.app_state / "audio", "Álbum"),
+                                   (self.app_state.parent, self.app_state.name)):
+            with self.subTest(destination=destination, album=album):
+                manifest = manifest_from_rows([(album, "Faixa", "https://youtu.be/Example0001")])
+                with self.assertRaisesRegex(ValueError, "destino de áudio fora do diretório de estado"):
+                    await execute(manifest, destination, False, self.app_state / "logs")
+        self.assertFalse(self.app_state.exists())
+
     # Simula 59 posições, corrige pendências em outra ordem e reaproveita uma posição liberada.
     def test_indexes_fill_gaps_and_keep_pending_slots(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -877,19 +1039,19 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_retry_queue_and_single_or_batch_resume(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            queue = root / "retomada.json"
+            default_queue = self.app_state / "retomada.json"
             source = root / "lista.txt"
             source.write_text("Álbum | Um | https://youtu.be/OneVideo001\nÁlbum | Dois | https://youtu.be/TwoVideo001\n", encoding="utf-8")
             manifest = read_song_list(source)
-            manifest["_retry_file"] = queue
 
             # Simula uma falha de conexão que deve permanecer na fila de retomada.
             async def fail(song, *args, **kwargs):
                 return {"status": "falhou", "error": "sem conexão", "repair_link": True}
 
-            with patch("remessa_musicas.processing.pipeline.run_song", fail):
-                self.assertFalse(await execute(manifest, root / "audio", False, root / "logs"))
-            self.assertEqual(len(json.loads(queue.read_text())["items"]), 2)
+            with patch("remessa_musicas.processing.pipeline.run_song", fail), patch("pathlib.Path.cwd", return_value=root):
+                self.assertFalse(await execute(manifest, root / "audio", False, self.app_state / "logs"))
+            self.assertEqual(len(json.loads(default_queue.read_text())["items"]), 2)
+            self.assertFalse((root / "downloads").exists())
 
             # Cria o áudio e confirma a conclusão da faixa retomada.
             async def succeed(song, manifest, destination, *args, **kwargs):
@@ -899,10 +1061,9 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 return {"status": "concluido", "album": song["album"], "file": song["name"] + ".mp3"}
 
             # main executa seu próprio loop; roda em thread para testar o comando real.
-            with patch("remessa_musicas.processing.pipeline.run_song", succeed), patch("remessa_musicas.processing.media.check_tools", return_value=True), patch("pathlib.Path.cwd", return_value=root):
-                (root / "downloads").mkdir()
-                default_queue = root / "downloads" / "retomada.json"
-                queue.replace(default_queue)
+            other_directory = root / "outro-diretorio"
+            other_directory.mkdir()
+            with patch("remessa_musicas.processing.pipeline.run_song", succeed), patch("remessa_musicas.processing.media.check_tools", return_value=True), patch("pathlib.Path.cwd", return_value=other_directory):
                 self.assertEqual(await asyncio.to_thread(main, ["-r", "-y"]), 0)
                 remaining = json.loads(default_queue.read_text())["items"]
                 self.assertEqual(len(remaining), 1)
@@ -916,6 +1077,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(await asyncio.to_thread(main, ["-r", "-f", str(default_queue)]), 0)
                 self.assertEqual(json.loads(default_queue.read_text())["items"], [])
                 self.assertEqual(await asyncio.to_thread(main, ["-r", "-f", str(default_queue), "-y"]), 0)
+            self.assertFalse((other_directory / "downloads").exists())
 
 
 if __name__ == "__main__":
