@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import ANY, patch
 
 from remessa_musicas.cli import build_parser, build_add_parser, main, music_directory, choose_concurrency
-from remessa_musicas.tracks.manifest import manifest_from_rows, read_manifest, read_song_list, song_key
+from remessa_musicas.tracks.manifest import manifest_from_rows, read_song_list, song_key
 from remessa_musicas.processing.pipeline import execute, run_song
 from remessa_musicas.processing.state import assign_indexes, prune_sessions, retry_entry
 from remessa_musicas.processing.media import DownloadTimeout, attach_cover, process
@@ -291,7 +291,7 @@ class CommandTests(unittest.TestCase):
             root = Path(temp)
             base = root / "audio"
             (base / "Álbum").mkdir(parents=True)
-            for extension, content in (("csv", "album,nome\nÁlbum,Faixa\nÁlbum,Faixa\n"), ("txt", "Álbum | Faixa | https://youtu.be/ignored\n"), ("yaml", "albuns:\n- nome: Álbum\n  musicas:\n  - nome: Faixa\n")):
+            for extension, content in (("csv", "album,nome\nÁlbum,Faixa\nÁlbum,Faixa\n"), ("txt", "Álbum | Faixa | https://youtu.be/ignored\n")):
                 path = root / f"lista.{extension}"
                 path.write_text(content, encoding="utf-8")
                 audio = base / "Álbum" / "Faixa.mp3"
@@ -349,7 +349,7 @@ class CommandTests(unittest.TestCase):
 
     # Rejeita as flags substituídas sem iniciar qualquer operação.
     def test_removed_flags_are_rejected(self):
-        for argv in (["-d", "lista.yaml"], ["--download", "lista.yaml"], ["add", "-dir", "lista.csv"]):
+        for argv in (["-d", "lista.csv"], ["--download", "lista.csv"], ["add", "-dir", "lista.csv"]):
             with patch("sys.stderr", new_callable=io.StringIO), patch("remessa_musicas.processing.media.check_tools") as tools:
                 with self.assertRaises(SystemExit) as error:
                     main(argv)
@@ -399,8 +399,8 @@ class CommandTests(unittest.TestCase):
     def test_flag_spelling_variants(self):
         parser = build_parser()
         for flag in ("-validate", "--VALIDATE", "–validate", "—validate"):
-            args = parser.parse_args([flag, "Minha Lista.YAML", "--de=PASTA Com Espaços"])
-            self.assertEqual(args.validate, Path("Minha Lista.YAML"))
+            args = parser.parse_args([flag, "Minha Lista.CSV", "--de=PASTA Com Espaços"])
+            self.assertEqual(args.validate, Path("Minha Lista.CSV"))
             self.assertEqual(args.destination, Path("PASTA Com Espaços"))
         args = parser.parse_args(["--r", "--f", "Lista.CSV", "--y"])
         self.assertIs(args.resume, True)
@@ -409,15 +409,15 @@ class CommandTests(unittest.TestCase):
         args = build_add_parser().parse_args(["--FILE=Minha Lista.csv", "-destination", "audio"])
         self.assertEqual(args.file, "Minha Lista.csv")
         self.assertEqual(args.destination, Path("audio"))
-        args = parser.parse_args(["--validate=-lista.yaml"])
-        self.assertEqual(args.validate, Path("-lista.yaml"))
+        args = parser.parse_args(["--validate=-lista.csv"])
+        self.assertEqual(args.validate, Path("-lista.csv"))
 
     # Sugere correções e não inicia downloads quando uma flag desconhecida é usada.
     def test_unknown_flags_and_actionable_errors(self):
-        for argv, expected in ((["--validte", "lista.yaml"], "--validate"),
+        for argv, expected in ((["--validte", "lista.csv"], "--validate"),
                                (["-r", "--fiel"], "--file"),
                                (["add", "--destinaton", "audio"], "--destination"),
-                               (["--validte=lista.yaml"], "--validate"),
+                               (["--validte=lista.csv"], "--validate"),
                                (["-v"], "esperado um argumento")):
             with self.subTest(argv=argv), patch("sys.stderr", new_callable=io.StringIO) as output, patch("remessa_musicas.processing.media.check_tools") as tools:
                 with self.assertRaises(SystemExit) as error:
@@ -503,45 +503,32 @@ class CommandTests(unittest.TestCase):
     def test_flags(self):
         parser = build_parser()
         for short, long, field in (("-v", "--validate", "validate"), ("-r", "--resume", "resume")):
-            self.assertEqual(getattr(parser.parse_args([short, "test.yaml"]), field), Path("test.yaml"))
-            self.assertEqual(getattr(parser.parse_args([long, "test.yaml"]), field), Path("test.yaml"))
+            self.assertEqual(getattr(parser.parse_args([short, "test.csv"]), field), Path("test.csv"))
+            self.assertEqual(getattr(parser.parse_args([long, "test.csv"]), field), Path("test.csv"))
         self.assertTrue(parser.parse_args(["-dg"]).diagnose)
-        args = parser.parse_args(["-v", "test.yaml", "-de", "audio", "-y"])
+        args = parser.parse_args(["-v", "test.csv", "-de", "audio", "-y"])
         self.assertEqual(args.destination, Path("audio"))
         self.assertTrue(args.yes)
         with patch("sys.stderr", new_callable=io.StringIO) as output:
             with self.assertRaises(SystemExit) as error:
-                parser.parse_args(["-dg", "-v", "test.yaml"])
+                parser.parse_args(["-dg", "-v", "test.csv"])
             self.assertEqual(error.exception.code, 2)
             self.assertIn("argumentos inválidos", output.getvalue())
 
     # Garante que validar não exige ferramentas de download instaladas.
     def test_validation_without_external_tools(self):
         with patch("remessa_musicas.processing.media.check_tools") as tools:
-            self.assertEqual(main(["-v", "exemplos/remessa.yaml"]), 0)
+            with tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "lista.txt"
+                path.write_text("Álbum | https://youtu.be/Example0001\n", encoding="utf-8")
+                self.assertEqual(main(["-v", "exemplos/remessa.csv"]), 0)
+                self.assertEqual(main(["-v", str(path)]), 0)
+                path.write_text("Álbum | endereço inválido\n", encoding="utf-8")
+                self.assertEqual(main(["-v", str(path)]), 2)
             tools.assert_not_called()
 
 
 class ManifestTests(unittest.TestCase):
-    # Usa a configuração padrão ao ler limites antigos em um arquivo YAML.
-    def test_ignores_legacy_yaml_concurrency(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "remessa.yaml"
-            path.write_text(
-                "execucao:\n"
-                "  downloads_simultaneos: 9\n"
-                "  conversoes_simultaneas: 4\n"
-                "  tentativas: 7\n"
-                "  intervalo_tentativas: 12\n"
-                "albuns:\n"
-                "  - nome: Álbum\n"
-                "    musicas:\n"
-                "      - nome: Faixa\n"
-                "        url: https://youtu.be/MoreViews01\n",
-                encoding="utf-8",
-            )
-            self.assertEqual(read_manifest(path)["config"], {"downloads": 5, "conversions": 2, "attempts": 7, "delay": 12})
-
     # Evita o mesmo vídeo no álbum, inclusive com URLs diferentes e parâmetros extras.
     def test_duplicate_video_links(self):
         rows = [("Álbum", "Primeira", "https://www.youtube.com/watch?v=AbC12345678&list=lista"),
@@ -597,31 +584,17 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(sorted(path.name for path in sessions.iterdir()), ["2", "3", "4"])
             self.assertTrue((root / "resultado.json").exists())
 
-    # Verifica a rejeição de caminhos inseguros e do formato antigo, além do descarte de nomes repetidos.
-    def test_rejects_path_traversal_and_duplicate_names(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "remessa.yaml"
-            path.write_text('albuns:\n  - nome: "../fora"\n    musicas:\n      - nome: Teste\n        url: https://youtu.be/Example0001\n')
-            with self.assertRaises(ValueError):
-                read_manifest(path)
-            path.write_text('albuns:\n  - nome: Dentro\n    musicas:\n      - nome: Teste\n        url: https://youtu.be/OneVideo001\n      - nome: teste\n        url: https://youtu.be/TwoVideo001\n')
-            with patch("sys.stderr", new_callable=io.StringIO) as warnings:
-                manifest = read_manifest(path)
-            self.assertEqual(len(manifest["songs"]), 1)
-            self.assertEqual(manifest["songs"][0]["url"], "https://youtu.be/OneVideo001")
-            self.assertIn("música repetida", warnings.getvalue())
-            path.write_text('pasta: Antigo\nmusicas:\n  - nome: Teste\n    url: https://youtu.be/OneVideo001\n')
-            with self.assertRaisesRegex(ValueError, "formato antigo"):
-                read_manifest(path)
+    # Rejeita caminhos inseguros em álbuns importados.
+    def test_rejects_path_traversal(self):
+        with self.assertRaisesRegex(ValueError, "nome/pasta inseguro"):
+            manifest_from_rows([("../fora", "Teste", "https://youtu.be/Example0001")])
 
     # Confirma que faixas com o mesmo nome em álbuns diferentes recebem chaves distintas.
     def test_two_albums_allow_same_song_name_and_have_distinct_keys(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "remessa.yaml"
-            path.write_text('albuns:\n  - nome: Álbum 1\n    musicas:\n      - nome: Faixa\n        url: https://youtu.be/same\n  - nome: Álbum 2\n    musicas:\n      - nome: Faixa\n        url: https://youtu.be/same\n')
-            manifest = read_manifest(path)
-            self.assertEqual(manifest["albums"], ["Álbum 1", "Álbum 2"])
-            self.assertEqual(len({song["key"] for song in manifest["songs"]}), 2)
+        url = "https://youtu.be/Example0001"
+        manifest = manifest_from_rows([("Álbum 1", "Faixa", url), ("Álbum 2", "Faixa", url)])
+        self.assertEqual(manifest["albums"], ["Álbum 1", "Álbum 2"])
+        self.assertEqual(len({song["key"] for song in manifest["songs"]}), 2)
 
 
 class ExecutionTests(unittest.IsolatedAsyncioTestCase):
