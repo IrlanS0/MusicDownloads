@@ -1,6 +1,8 @@
 """Diagnóstico e execução dos programas externos usados para processar áudio."""
 
 import asyncio
+from datetime import datetime, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -9,8 +11,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
-from ..terminal import log_message, print_message
+from ..terminal import log_message, plain_text, print_message
 
 
 METADATA_TIMEOUT = 45
@@ -23,50 +26,111 @@ class DownloadTimeout(RuntimeError):
 
 # Verifica as ferramentas externas necessárias ao processamento.
 def check_tools():
-    missing = []
+    available = True
+    print_message("Diagnóstico de dependências", role="heading", section=True)
     for name in ("yt-dlp", "ffmpeg", "ffprobe"):
         binary = shutil.which(name)
         if not binary:
-            missing.append(name)
-            print_message(f"{name}: ausente")
+            available = False
+            print_message(f"{name}: ausente", role="error")
             continue
-        result = subprocess.run([binary, "--version" if name == "yt-dlp" else "-version"], capture_output=True, text=True, timeout=10)
-        print_message(f"{name}: {result.stdout.splitlines()[0] if result.stdout else 'versão desconhecida'}")
+        version_flag = "--version" if name == "yt-dlp" else "-version"
+        try:
+            result = subprocess.run([binary, version_flag], capture_output=True, text=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            available = False
+            print_message(f"{name}: tempo limite ao consultar a versão", role="error", file=sys.stderr)
+            continue
+        lines = result.stdout.splitlines()
+        role = "success" if lines and result.returncode == 0 else "warning"
+        print_message(f"{name}: {lines[0] if lines else 'versão desconhecida'}", role=role)
     runtimes = [name for name in ("deno", "node", "bun", "qjs") if shutil.which(name)]
-    print_message("runtime JavaScript: " + (", ".join(runtimes) if runtimes else "ausente; suporte YouTube pode falhar"))
-    return not missing
+    if runtimes:
+        print_message(f"runtime JavaScript: {', '.join(runtimes)}", role="success")
+    else:
+        print_message("runtime JavaScript: ausente. O suporte ao YouTube pode falhar.", role="warning")
+    return available
+
+
+# Identifica a etapa para leitura do log sem expor todos os argumentos do subprocesso.
+def _process_operation(tool, command):
+    if tool == "yt-dlp":
+        if "--flat-playlist" in command:
+            return "Busca no YouTube"
+        if "--skip-download" in command:
+            return "Consulta de metadados"
+        return "Download de áudio"
+    if tool == "ffmpeg":
+        if "-frames:v" in command:
+            return "Preparação da capa"
+        if "attached_pic" in command:
+            return "Incorporação da capa"
+        return "Conversão de áudio"
+    return "Execução da ferramenta"
+
+
+# Agrupa a saída de cada subprocesso e lê blocos de tamanho limitado.
+def _write_process_log(output, captured, heading, status, elapsed):
+    output.write(heading)
+    captured.seek(0)
+    with io.TextIOWrapper(captured, encoding="utf-8", errors="replace") as lines:
+        chunk = lines.readline(65536)
+        if chunk:
+            output.write("Saída da ferramenta:\n")
+        while chunk:
+            output.write(plain_text(chunk))
+            chunk = lines.readline(65536)
+    output.write(f"\nResultado: {plain_text(status)}\nDuração: {elapsed:.2f} s\n")
 
 
 # Executa uma ferramenta externa e encerra o processo se a tarefa for cancelada.
 async def process(command: list[str], log: Path, *, stdout=None):
+    tool = Path(command[0]).name
+    operation = _process_operation(tool, command)
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    heading = f"\n=== {timestamp} ===\nFerramenta: {plain_text(tool)}\nOperação: {operation}\n"
     timeout = None
-    if command[0] == "yt-dlp":
+    if tool == "yt-dlp":
+        label = plain_text(command[-1].replace("\n", " ").replace("\r", " "))
+        heading += f"Entrada: {label}\n"
         timeout = METADATA_TIMEOUT if "--skip-download" in command or "--flat-playlist" in command else DOWNLOAD_TIMEOUT
         command = [command[0], "--socket-timeout", "20", *command[1:]]
-    with log.open("ab") as output:
+    started = time.monotonic()
+    env = {**os.environ, "NO_COLOR": "1", "AV_LOG_FORCE_NOCOLOR": "1"}
+    with log.open("a", encoding="utf-8") as output, tempfile.TemporaryFile() as captured:
         separate_group = timeout is not None and os.name == "posix"
-        proc = await asyncio.create_subprocess_exec(
-            *command, stdout=stdout if stdout is not None else output,
-            stderr=output if stdout is not None else asyncio.subprocess.STDOUT, start_new_session=separate_group
-        )
+        proc = None
+        status = "interrompido"
         try:
+            proc = await asyncio.create_subprocess_exec(
+                *command, stdout=stdout if stdout is not None else captured,
+                stderr=captured if stdout is not None else asyncio.subprocess.STDOUT,
+                start_new_session=separate_group, env=env,
+            )
             code = await asyncio.wait_for(proc.wait(), timeout)
+            status = f"falhou (código {code})" if code else "concluído"
         except (asyncio.CancelledError, TimeoutError) as exc:
-            try:
-                if separate_group:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                else:
-                    proc.kill()
-            except ProcessLookupError:
-                pass
-            await proc.wait()
+            if proc is not None:
+                try:
+                    if separate_group:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    else:
+                        proc.kill()
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
             if isinstance(exc, TimeoutError):
-                message = f"yt-dlp excedeu o prazo de {timeout} s; consulte {log}"
-                output.write(f"\n{message}\n".encode())
-                raise DownloadTimeout(message) from exc
+                status = f"yt-dlp excedeu o prazo de {timeout} s"
+                raise DownloadTimeout(f"{status}; consulte {log}") from exc
+            status = "cancelado"
             raise
+        except OSError as exc:
+            status = f"falhou ao executar a ferramenta ({exc})"
+            raise
+        finally:
+            _write_process_log(output, captured, heading, status, time.monotonic() - started)
     if code:
-        raise RuntimeError(f"{Path(command[0]).name} terminou com código {code}; consulte {log}")
+        raise RuntimeError(f"{tool} terminou com código {code}; consulte {log}")
 
 
 # Lê os metadados de uma busca ou playlist do YouTube.
@@ -104,5 +168,5 @@ async def attach_cover(audio, temp, log):
         if covered.is_file() and covered.stat().st_size:
             return covered
     except (OSError, RuntimeError) as exc:
-        log_message(f"Aviso: não foi possível incorporar a capa: {exc}", file=sys.stderr)
+        log_message(f"Aviso: não foi possível incorporar a capa: {exc}", role="warning", file=sys.stderr)
     return audio

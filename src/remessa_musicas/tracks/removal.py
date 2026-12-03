@@ -10,7 +10,7 @@ from .manifest import safe_name, song_key, video_identity
 from .metadata import clean_title
 from .search import search_words
 from ..processing.state import state_directory
-from ..terminal import print_message
+from ..terminal import print_message, song
 
 
 # Lê a identidade da faixa e, quando existir, o título encontrado na busca.
@@ -139,10 +139,10 @@ def removal_targets(rows, base):
         try:
             matches = removal_matches(albums[album], history.get(album, ()), album, name, url, found_title)
         except ValueError as exc:
-            print_message(f"Aviso: {album}/{label}: {exc}", file=sys.stderr)
+            print_message(f"Aviso: {album}/", song(label), f": {exc}", role="warning", file=sys.stderr)
             continue
         if not matches:
-            print_message(f"Aviso: música não encontrada: {album}/{label}", file=sys.stderr)
+            print_message(f"Aviso: música não encontrada: {album}/", song(label), role="warning", file=sys.stderr)
         for file in sorted(matches):
             if file not in seen:
                 targets.append(file)

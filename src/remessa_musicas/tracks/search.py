@@ -12,7 +12,7 @@ import unicodedata
 from ..processing import media
 from .manifest import safe_name
 from .metadata import clean_title, search_basename
-from ..terminal import log_message
+from ..terminal import log_message, song, track_log
 
 
 SEARCH_LIMIT = 15
@@ -143,22 +143,22 @@ async def search_songs(names, log, concurrency, *, review=False):
                "status": "não encontrada"}
         query = clean_search_query(name)
         if not search_words(query):
-            log_message(f"[{name}] informe o título da música")
+            track_log(name, "informe o título da música", role="warning")
             return row
         async with limit:
             try:
                 entries = await media.read_youtube_entries(f"ytsearch{SEARCH_LIMIT}:{query}", log)
                 matches = ranked_videos(name, entries, review=review)
             except (OSError, ValueError, RuntimeError) as exc:
-                log_message(f"[{name}] falha na busca: {exc}", file=sys.stderr)
+                track_log(name, f"falha na busca: {exc}", role="error", file=sys.stderr)
                 return {**row, "status": "erro na busca"}
         if matches and review:
             return {**row, "_matches": matches}
         if matches:
             match = matches[0]
-            log_message(f"[{name}] {match['titulo_encontrado']} — {match['url']}")
+            log_message("[", song(name), "] ", song(match["titulo_encontrado"]), " — ", match["url"], role="success")
             return selected_video(row, match)
-        log_message(f"[{name}] nenhuma correspondência encontrada")
+        track_log(name, "nenhuma correspondência encontrada", role="warning")
         return row
 
     return await asyncio.gather(*(search_one(name) for name in names))
