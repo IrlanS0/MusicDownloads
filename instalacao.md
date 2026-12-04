@@ -17,6 +17,17 @@ Abra um novo terminal para o PATH atualizado entrar em vigor. Se a versão exibi
 
 Para suporte completo ao YouTube, instale um runtime JavaScript compatível com o EJS. O projeto yt-dlp recomenda o Deno. [Configuração do runtime e do EJS](https://github.com/yt-dlp/yt-dlp/wiki/EJS)
 
+## Instalar uma versão publicada
+
+Para instalar uma versão específica, baixe o arquivo `.whl` na seção **Assets** da release. Abra um terminal na pasta onde salvou o arquivo. Para a versão 0.1.0, execute os comandos abaixo. [Baixar a versão mais recente](https://github.com/IrlanS0/MusicDownloads/releases/latest)
+
+```bash
+pipx install --include-deps ./remessa_musicas-0.1.0-py3-none-any.whl
+musics -dg
+```
+
+Para atualizar por esse método, baixe o novo wheel e execute `pipx install --force --include-deps` seguido do caminho do arquivo. Se preferir acompanhar a branch `main` com `musics update`, escolha a instalação por clone abaixo.
+
 ## Clonar e instalar
 
 Use o caminho abaixo para que `musics update` possa localizar o clone quando for chamado de outro diretório.
