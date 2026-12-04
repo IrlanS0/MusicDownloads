@@ -5,9 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "remessa-musicas"
 version = "0.1.0"
-description = "Gerenciador de remessas de audio no terminal"
+description = "Baixe áudio do YouTube pelo terminal e organize as faixas por álbum"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["yt-dlp[default]>=2026.1"]
+
+[project.urls]
+Repository = "https://github.com/IrlanS0/MusicDownloads"
+Documentation = "https://github.com/IrlanS0/MusicDownloads/tree/main/docs"
+Releases = "https://github.com/IrlanS0/MusicDownloads/releases"
 
 [project.scripts]
 music = "remessa_musicas.cli:main"

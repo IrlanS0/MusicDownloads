@@ -20,4 +20,4 @@ Também dá para importar listas CSV ou TXT, procurar as faixas de um álbum e s
 
 Use o MusicDownloads para conteúdo próprio ou que você tenha autorização para baixar, respeitando os direitos do titular e os termos da plataforma.
 
-[Documentação completa](docs/README.md) · [Como contribuir](docs/contribuir.md) · [Licença MIT](LICENSE)
+[Documentação completa](docs/README.md) · [Versões e downloads](https://github.com/IrlanS0/MusicDownloads/releases) · [Como contribuir](docs/contribuir.md) · [Licença MIT](LICENSE)

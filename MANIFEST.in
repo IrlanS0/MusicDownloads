@@ -1,0 +1,2 @@
+include atualizar.sh
+include exemplos/remessa.csv
