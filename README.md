@@ -2,7 +2,7 @@
 
 O MusicDownloads baixa o áudio de vídeos do YouTube e organiza as faixas por álbum no Ubuntu. Você pode colar os links que já tem ou buscar uma música pelo título e escolher a versão que quer ouvir. O programa usa yt-dlp e FFmpeg para salvar o áudio em MP3.
 
-**[Instalar no Ubuntu](docs/instalacao.md)** · **[Baixar a primeira faixa](docs/uso.md#primeiro-download)** · **[Consultar os comandos](docs/comandos.md)**
+**[Site do MusicDownloads](https://irlans0.github.io/MusicDownloads/)** · **[Instalar no Ubuntu](docs/instalacao.md)** · **[Baixar a primeira faixa](docs/uso.md#primeiro-download)** · **[Consultar os comandos](docs/comandos.md)**
 
 ## Do link à pasta de músicas
 

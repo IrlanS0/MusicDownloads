@@ -12,3 +12,4 @@ Se é a sua primeira vez, comece pela [instalação no Ubuntu](instalacao.md) e 
 | Continuar após uma falha ou limpar a fila e os logs | [Retomada e logs](retomada.md) |
 | Ajustar o número de buscas, downloads e conversões em paralelo | [Concorrência na prática](concorrencia.md) |
 | Rodar os testes ou enviar uma alteração | [Como contribuir](contribuir.md) |
+| Publicar o site ou uma nova versão | [GitHub Pages](contribuir.md#publicar-o-site) · [GitHub Releases](contribuir.md#publicar-uma-release) |
