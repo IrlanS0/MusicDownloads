@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Baixe o áudio de vídeos do YouTube e organize suas faixas por álbum no Ubuntu com o MusicDownloads.">
+  <meta name="theme-color" content="#171915">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="MusicDownloads | Músicas pelo terminal">
+  <meta property="og:description" content="Baixe, numere e organize faixas por álbum no Ubuntu.">
+  <meta property="og:url" content="https://irlans0.github.io/MusicDownloads/">
+  <link rel="canonical" href="https://irlans0.github.io/MusicDownloads/">
+  <link rel="stylesheet" href="site.css">
+  <title>MusicDownloads | Músicas pelo terminal</title>
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./">
+        <span class="brand-mark" aria-hidden="true"></span>
+        MusicDownloads
+      </a>
+      <nav class="main-nav" aria-label="Navegação principal">
+        <a href="https://github.com/IrlanS0/MusicDownloads/blob/main/docs/README.md">Documentação</a>
+        <a href="https://github.com/IrlanS0/MusicDownloads/releases/latest">Releases</a>
+        <a class="repo-link" href="https://github.com/IrlanS0/MusicDownloads">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="conteudo">
+    <section class="hero container" aria-labelledby="titulo">
+      <div class="hero-copy">
+        <p class="platform">Aplicativo de terminal para Ubuntu</p>
+        <h1 id="titulo">Do YouTube à sua <span>pasta de músicas.</span></h1>
+        <p class="intro">Cole links ou busque pelo título. O MusicDownloads extrai o áudio em MP3 e numera as faixas por álbum.</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/IrlanS0/MusicDownloads/blob/main/docs/instalacao.md">Instalar no Ubuntu</a>
+          <a class="button secondary" href="https://github.com/IrlanS0/MusicDownloads/blob/main/docs/comandos.md">Ver comandos</a>
+        </div>
+      </div>
+
+      <figure class="demo" aria-labelledby="demo-caption">
+        <figcaption id="demo-caption">Exemplo de remessa</figcaption>
+        <div class="terminal">
+          <div class="terminal-title">
+            <span class="terminal-icon" aria-hidden="true">&gt;_</span>
+            Terminal
+          </div>
+          <div class="terminal-body">
+            <code class="terminal-command"><span aria-hidden="true">$</span> musics add -re</code>
+            <p><span class="terminal-label">Nome do álbum:</span> Ensaio de sábado</p>
+            <p><span class="terminal-label">Link do YouTube:</span> <span class="terminal-url">https://youtu.be/LINK_1</span></p>
+            <p><span class="terminal-label">Link do YouTube:</span> <span class="terminal-url">https://youtu.be/LINK_2</span></p>
+            <p class="terminal-hint">Enter em uma linha vazia para iniciar.</p>
+          </div>
+        </div>
+        <div class="album">
+          <div class="album-header">
+            <div class="album-art" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            </div>
+            <div>
+              <p class="album-label">Pasta do álbum</p>
+              <p class="album-title">Ensaio de sábado</p>
+            </div>
+          </div>
+          <ul class="tracks" aria-label="Arquivos salvos">
+            <li>1 - Passagem de som - Minha Banda.mp3</li>
+            <li>2 - Último acorde - Minha Banda.mp3</li>
+          </ul>
+        </div>
+      </figure>
+    </section>
+
+    <section class="commands-section" aria-labelledby="comandos">
+      <div class="container commands">
+        <div class="commands-intro">
+          <h2 id="comandos">Escolha o comando e comece</h2>
+          <p>Os mesmos comandos funcionam com <code>musics</code> e <code>music</code>.</p>
+        </div>
+        <dl class="command-list">
+          <div>
+            <dt><code>musics add</code></dt>
+            <dd>Baixe uma faixa a partir do link de um vídeo.</dd>
+          </div>
+          <div>
+            <dt><code>musics add -f lista.csv</code></dt>
+            <dd>Importe faixas de uma lista CSV ou TXT.</dd>
+          </div>
+          <div>
+            <dt><code>musics find --review</code></dt>
+            <dd>Busque pelo nome e escolha a versão antes de baixar.</dd>
+          </div>
+          <div>
+            <dt><code>musics -r -f</code></dt>
+            <dd>Retome as faixas pendentes da fila padrão.</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container site-footer">
+    <p>Use com conteúdo próprio ou que você tenha autorização para baixar.</p>
+    <a href="https://github.com/IrlanS0/MusicDownloads/blob/main/LICENSE">Licença MIT</a>
+  </footer>
+</body>
+</html>
