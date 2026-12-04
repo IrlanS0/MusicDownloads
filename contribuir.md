@@ -29,3 +29,38 @@
    ```
 
 5. No GitHub, abra um **pull request** da branch do seu fork para a branch `main` de `IrlanS0/MusicDownloads`. Explique o que mudou, por quê e como você testou. Se houver uma issue relacionada, inclua o número para facilitar a revisão.
+
+## Publicar o site
+
+Edite `docs/index.html` e `docs/site.css`. Depois de integrar a alteração à `main`, quem mantém o projeto pode publicar a pasta `docs` na raiz da branch `gh-pages`. Execute na raiz do clone, com a `main` atualizada.
+
+```bash
+git subtree push --prefix=docs origin gh-pages
+```
+
+Quando o deploy terminar, confira o [site do MusicDownloads](https://irlans0.github.io/MusicDownloads/).
+
+## Publicar uma release
+
+Na raiz do repositório, em um ambiente virtual, ajuste a versão em `pyproject.toml`, rode os testes acima e envie o commit à `main`. Para gerar os pacotes e marcar essa revisão, use uma versão que ainda não tenha tag.
+
+```bash
+python -m pip install build
+versao=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+pacotes=$(mktemp -d)
+python -m build --outdir "$pacotes"
+git tag -a "v$versao" -m "MusicDownloads $versao"
+git push origin "refs/tags/v$versao"
+```
+
+Com o GitHub CLI autenticado, crie um rascunho com os dois pacotes e suas somas de verificação. Revise as notas, explique as novidades em português e publique pelo GitHub. [Releases do MusicDownloads](https://github.com/IrlanS0/MusicDownloads/releases)
+
+```bash
+(
+  cd "$pacotes" || exit 1
+  sha256sum *.whl *.tar.gz > SHA256SUMS
+  gh release create "v$versao" *.whl *.tar.gz SHA256SUMS \
+    --repo IrlanS0/MusicDownloads --verify-tag --draft \
+    --title "MusicDownloads $versao" --generate-notes
+)
+```
