@@ -22,7 +22,7 @@ Use `musics` ou `music` no terminal. Os dois nomes abrem o mesmo programa. Para 
 | Excluir a pasta de estado | `musics rm --cache -F` | Apaga a pasta de estado inteira sem pedir confirmação. |
 | Validar uma remessa | `musics -v lista.csv` | Confere a estrutura e as entradas de uma lista CSV ou TXT. |
 | Verificar a instalação | `musics -dg` | Verifica yt-dlp, FFmpeg e FFprobe. |
-| Atualizar a instalação | `musics update` | Atualiza o clone em `~/Programas/MusicDownloads` e reinstala via pipx. |
+| Atualizar a instalação | `musics update` | Localiza e atualiza o clone do MusicDownloads e reinstala via pipx. |
 
 ## Flags
 

@@ -1,4 +1,6 @@
+from contextlib import chdir
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -9,6 +11,54 @@ import unittest
 from unittest.mock import patch
 
 from remessa_musicas.cli import main
+from remessa_musicas.processing.update import find_update_script
+
+
+class CloneDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.enterContext(chdir(self.home))
+        self.enterContext(patch("pathlib.Path.home", return_value=self.home))
+        self.package = self.enterContext(patch("importlib.metadata.distribution")).return_value
+        self.package.read_text.return_value = None
+
+    def clone(self, directory):
+        directory.mkdir(parents=True)
+        subprocess.run(["git", "init", "--quiet", str(directory)], check=True)
+        (directory / "pyproject.toml").write_text('[project]\nname = "remessa-musicas"\n')
+        script = directory / "atualizar.sh"
+        script.touch()
+        return script
+
+    def test_finds_renamed_clone_on_another_disk_after_move(self):
+        original = self.home / "original"
+        self.clone(original)
+        self.package.read_text.return_value = json.dumps({"url": original.as_uri()})
+        moved = self.root / "disco externo" / "músicas"
+        moved.parent.mkdir()
+        original.rename(moved)
+        self.clone(self.home / "outro")
+        (self.home / "outro" / "pyproject.toml").write_text('[project]\nname = "outro"\n')
+        self.assertEqual(find_update_script(self.root), moved / "atualizar.sh")
+
+    def test_install_path_and_current_clone_resolve_ambiguity(self):
+        first = self.clone(self.home / "clone A")
+        second = self.clone(self.home / "clone B")
+        with self.assertRaisesRegex(ValueError, "Vários clones"):
+            find_update_script(self.root)
+        self.package.read_text.return_value = json.dumps({"url": first.parent.as_uri()})
+        self.assertEqual(find_update_script(self.root), first)
+        nested = second.parent / "subpasta"
+        nested.mkdir()
+        with chdir(nested):
+            self.assertEqual(find_update_script(self.root), second)
+
+    def test_lone_script_is_ignored(self):
+        (self.home / "atualizar.sh").touch()
+        with self.assertRaisesRegex(FileNotFoundError, "Clone do MusicDownloads"):
+            find_update_script(self.root)
 
 
 class UpdateCommandTests(unittest.TestCase):
@@ -23,7 +73,7 @@ class UpdateCommandTests(unittest.TestCase):
             for flags, interactive in (([], False), (["--details"], True)):
                 with (
                     self.subTest(flags=flags),
-                    patch("pathlib.Path.home", return_value=home),
+                    patch("remessa_musicas.cli.find_update_script", return_value=script),
                     patch.object(sys.stderr, "isatty", return_value=interactive),
                     patch("remessa_musicas.cli.subprocess.run",
                           return_value=subprocess.CompletedProcess([], 7)) as run,
@@ -36,10 +86,13 @@ class UpdateScriptTests(unittest.TestCase):
     # Prepara Git e pipx simulados em um clone temporário para testar o Bash.
     def setUp(self):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.clone = self.directory / "Programas" / "MusicDownloads"
+        self.clone = self.directory / "disco externo" / "meu clone"
         self.clone.mkdir(parents=True)
         self.script = self.clone / "atualizar.sh"
         shutil.copyfile(Path(__file__).resolve().parents[1] / "atualizar.sh", self.script)
+
+        subprocess.run(["git", "init", "--quiet", str(self.clone)], check=True)
+        (self.clone / "pyproject.toml").write_text('[project]\nname = "remessa-musicas"\n')
 
         self.bin = self.directory / "bin"
         self.bin.mkdir()
@@ -98,7 +151,9 @@ class UpdateScriptTests(unittest.TestCase):
         stderr = io.StringIO()
         with (
             patch.dict(os.environ, env, clear=True),
+            chdir(self.directory),
             patch("pathlib.Path.home", return_value=self.directory),
+            patch("remessa_musicas.processing.update._installed_clone", return_value=None),
             patch("sys.stdout", stdout),
             patch("sys.stderr", stderr),
             patch.object(stderr, "isatty", return_value=True),

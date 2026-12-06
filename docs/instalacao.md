@@ -30,12 +30,11 @@ Para atualizar por esse método, baixe o novo wheel e execute `pipx install --fo
 
 ## Clonar e instalar
 
-Use o caminho abaixo para que `musics update` possa localizar o clone quando for chamado de outro diretório.
+No terminal, entre na pasta onde deseja guardar o projeto e execute os comandos abaixo.
 
 ```bash
-mkdir -p "$HOME/Programas"
-git clone https://github.com/IrlanS0/MusicDownloads.git "$HOME/Programas/MusicDownloads"
-cd "$HOME/Programas/MusicDownloads"
+git clone https://github.com/IrlanS0/MusicDownloads.git
+cd MusicDownloads
 pipx install --include-deps .
 yt-dlp --version
 musics -dg
@@ -78,7 +77,7 @@ O extra `[default]` instala as dependências Python recomendadas pelo yt-dlp, in
 
 ## Atualizar pelo GitHub
 
-Se você instalou com `--include-deps` e manteve o clone em `~/Programas/MusicDownloads`, atualize de qualquer diretório com o comando abaixo.
+Se você instalou com `--include-deps` e manteve o clone no computador, atualize de qualquer diretório com o comando abaixo.
 
 ```bash
 musics update
@@ -86,12 +85,14 @@ musics update
 
 Em um terminal interativo, o comando usa a mesma barra roxa de progresso dos downloads. Ela chega a 50% quando o Git termina e a 100% quando o pipx conclui a instalação. Para acompanhar a saída do Git e do pipx em tempo real, use `musics update --details`.
 
-Se a versão instalada ainda não reconhece `musics update`, execute o script diretamente.
+O comando prioriza o clone em que você está e depois o caminho registrado na instalação. Se o clone tiver sido movido ou renomeado, procura primeiro na sua pasta pessoal e depois nas demais pastas acessíveis do computador. Se a busca encontrar vários clones, entre no desejado e rode o comando novamente.
+
+Para atualizar uma instalação antiga que ainda exige o caminho fixo, entre na raiz do clone e execute o script diretamente.
 
 ```bash
-bash ~/Programas/MusicDownloads/atualizar.sh
+bash atualizar.sh
 ```
 
 O comando chama `atualizar.sh`, que executa `git pull --ff-only` na branch configurada no clone e reinstala o aplicativo e suas dependências com pipx. Rode sem `sudo`. Se houver alterações locais em arquivos versionados ou se as branches tiverem divergido, a atualização para antes da instalação. Se a instalação falhar, execute o comando novamente para tentar reinstalar o checkout já atualizado.
 
-Se o clone estiver em outro caminho, execute `bash atualizar.sh` na raiz dele. Use `bash atualizar.sh --details` para acompanhar a saída completa.
+Use `bash atualizar.sh --details` para acompanhar a saída completa.

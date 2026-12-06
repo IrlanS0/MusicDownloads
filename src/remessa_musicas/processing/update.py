@@ -1,13 +1,86 @@
-"""Acompanhamento das etapas do atualizador no terminal."""
+"""Localização do clone e acompanhamento da atualização no terminal."""
 
 import asyncio
+from importlib import metadata
 import io
+import json
 import os
+from pathlib import Path
 import signal
 import sys
 import tempfile
+import tomllib
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from ..terminal import create_progress, loading_indicator, loading_line, print_message, render_message
+
+
+def _installed_clone() -> Path | None:
+    try:
+        direct_url = metadata.distribution("remessa-musicas").read_text("direct_url.json")
+        if direct_url:
+            url = urlsplit(json.loads(direct_url)["url"])
+            if url.scheme == "file" and url.netloc in ("", "localhost"):
+                return Path(url2pathname(url.path))
+    except (metadata.PackageNotFoundError, OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def _update_script(directory: Path) -> Path | None:
+    script = directory / "atualizar.sh"
+    try:
+        if not script.is_file() or script.is_symlink() or not (directory / ".git").exists():
+            return None
+        # Uma busca global pode encontrar arquivos de outros usuários em discos compartilhados.
+        for path in (directory, script):
+            info = path.stat()
+            if info.st_uid != os.getuid() or info.st_mode & 0o002:
+                return None
+        manifest_path = directory / "pyproject.toml"
+        if not manifest_path.is_file():
+            return None
+        with manifest_path.open("rb") as manifest:
+            project = tomllib.load(manifest).get("project", {})
+        if isinstance(project, dict) and project.get("name") == "remessa-musicas":
+            return script
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _search_clone(root: Path, excluded: set[Path]) -> Path | None:
+    matches = []
+    for directory, subdirs, files in os.walk(root):
+        path = Path(directory)
+        subdirs[:] = [name for name in subdirs if name != ".git" and path / name not in excluded]
+        if "atualizar.sh" in files and (script := _update_script(path)):
+            matches.append(script)
+    if len(matches) > 1:
+        paths = "\n".join(str(script.parent) for script in sorted(matches))
+        raise ValueError(f"Vários clones do MusicDownloads encontrados. Entre no clone desejado "
+                         f"e execute musics update novamente:\n{paths}")
+    return matches[0] if matches else None
+
+
+def find_update_script(search_root: Path = Path("/")) -> Path:
+    cwd = Path.cwd()
+    for directory in (cwd, *cwd.parents):
+        if script := _update_script(directory):
+            return script
+    installed = _installed_clone()
+    if installed and (script := _update_script(installed)):
+        return script
+
+    home = Path.home()
+    excluded = {Path("/dev"), Path("/proc"), Path("/sys")}
+    if script := _search_clone(home, excluded):
+        return script
+    if home != search_root and (script := _search_clone(search_root, excluded | {home})):
+        return script
+    raise FileNotFoundError("Clone do MusicDownloads não encontrado. Clone o projeto "
+                            "e execute musics update a partir dele.")
 
 
 # Separa o sinal de progresso da saída do script, inclusive se uma linha for longa.

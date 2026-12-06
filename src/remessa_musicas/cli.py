@@ -26,7 +26,7 @@ from .processing.state import (
     state_directory,
     write_state,
 )
-from .processing.update import run_update_with_progress
+from .processing.update import find_update_script, run_update_with_progress
 from .terminal import (
     create_progress,
     loading_indicator,
@@ -683,23 +683,20 @@ def run_state_command(command, argv):
         return operation(args)
 
 
-# Atualiza a instalação usando o script do clone padrão.
+# Atualiza a instalação usando o script do clone localizado.
 def update_app(argv):
     parser = PortugueseParser(
         prog="musics update",
         add_help=False,
         allow_abbrev=False,
-        description="Atualiza a instalação a partir de ~/Programas/MusicDownloads.",
+        description="Atualiza a instalação a partir do clone local do MusicDownloads.",
     )
     parser._optionals.title = "Opções"
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
     parser.add_argument("--details", action="store_true", help="mostra a saída completa do Git e do pipx")
     args = parser.parse_args(argv)
 
-    script = Path.home() / "Programas" / "MusicDownloads" / "atualizar.sh"
-    if not script.is_file():
-        raise FileNotFoundError(f"script de atualização não encontrado: {script}")
-    command = ["bash", str(script)]
+    command = ["bash", str(find_update_script())]
     if args.details:
         command.append("--details")
     if args.details or not progress_supported():
