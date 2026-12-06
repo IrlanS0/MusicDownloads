@@ -33,7 +33,6 @@ def _update_script(directory: Path) -> Path | None:
     try:
         if not script.is_file() or script.is_symlink() or not (directory / ".git").exists():
             return None
-        # Uma busca global pode encontrar arquivos de outros usuários em discos compartilhados.
         for path in (directory, script):
             info = path.stat()
             if info.st_uid != os.getuid() or info.st_mode & 0o002:
@@ -50,21 +49,7 @@ def _update_script(directory: Path) -> Path | None:
     return None
 
 
-def _search_clone(root: Path, excluded: set[Path]) -> Path | None:
-    matches = []
-    for directory, subdirs, files in os.walk(root):
-        path = Path(directory)
-        subdirs[:] = [name for name in subdirs if name != ".git" and path / name not in excluded]
-        if "atualizar.sh" in files and (script := _update_script(path)):
-            matches.append(script)
-    if len(matches) > 1:
-        paths = "\n".join(str(script.parent) for script in sorted(matches))
-        raise ValueError(f"Vários clones do MusicDownloads encontrados. Entre no clone desejado "
-                         f"e execute musics update novamente:\n{paths}")
-    return matches[0] if matches else None
-
-
-def find_update_script(search_root: Path = Path("/")) -> Path:
+def find_update_script() -> Path:
     cwd = Path.cwd()
     for directory in (cwd, *cwd.parents):
         if script := _update_script(directory):
@@ -73,14 +58,8 @@ def find_update_script(search_root: Path = Path("/")) -> Path:
     if installed and (script := _update_script(installed)):
         return script
 
-    home = Path.home()
-    excluded = {Path("/dev"), Path("/proc"), Path("/sys")}
-    if script := _search_clone(home, excluded):
-        return script
-    if home != search_root and (script := _search_clone(search_root, excluded | {home})):
-        return script
-    raise FileNotFoundError("Clone do MusicDownloads não encontrado. Clone o projeto "
-                            "e execute musics update a partir dele.")
+    raise FileNotFoundError("Clone do MusicDownloads não encontrado. Entre na pasta do clone "
+                            "e execute bash instalar.sh para registrar sua localização.")
 
 
 # Separa o sinal de progresso da saída do script, inclusive se uma linha for longa.

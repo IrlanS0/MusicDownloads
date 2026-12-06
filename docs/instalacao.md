@@ -35,7 +35,7 @@ No terminal, entre na pasta onde deseja guardar o projeto e execute os comandos 
 ```bash
 git clone https://github.com/IrlanS0/MusicDownloads.git
 cd MusicDownloads
-pipx install --include-deps .
+bash instalar.sh
 yt-dlp --version
 musics -dg
 ```
@@ -44,12 +44,12 @@ Com as dependências disponíveis, siga para o [primeiro download](uso.md#primei
 
 ## yt-dlp
 
-O comando `pipx install --include-deps .` instala o projeto e sua dependência `yt-dlp[default]`. A opção `--include-deps` expõe o executável `yt-dlp` no terminal para que o MusicDownloads possa chamá-lo como processo externo.
+O instalador usa `pipx install --force --include-deps .` para instalar o projeto e sua dependência `yt-dlp[default]`. A opção `--include-deps` expõe o executável `yt-dlp` no terminal para que o MusicDownloads possa chamá-lo como processo externo.
 
 Se você já instalou o projeto com `pipx install .` e o diagnóstico informa que `yt-dlp` está ausente, execute novamente na raiz do projeto.
 
 ```bash
-pipx install --force --include-deps .
+bash instalar.sh
 yt-dlp --version
 musics -dg
 ```
@@ -85,7 +85,7 @@ musics update
 
 Em um terminal interativo, o comando usa a mesma barra roxa de progresso dos downloads. Ela chega a 50% quando o Git termina e a 100% quando o pipx conclui a instalação. Para acompanhar a saída do Git e do pipx em tempo real, use `musics update --details`.
 
-O comando prioriza o clone em que você está e depois o caminho registrado na instalação. Se o clone tiver sido movido ou renomeado, procura primeiro na sua pasta pessoal e depois nas demais pastas acessíveis do computador. Se a busca encontrar vários clones, entre no desejado e rode o comando novamente.
+Ao instalar pelo script, o pip registra o caminho do clone nos metadados do pacote. De qualquer outra pasta, `musics update` usa esse caminho diretamente. Dentro de um clone do projeto, o comando atualiza aquele clone. Se mover ou renomear a pasta, execute `bash instalar.sh` nela uma vez para registrar o novo caminho.
 
 Para atualizar uma instalação antiga que ainda exige o caminho fixo, entre na raiz do clone e execute o script diretamente.
 

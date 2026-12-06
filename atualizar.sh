@@ -33,7 +33,7 @@ run_update() {
     fi
 
     printf 'Instalando a versão atual do aplicativo com pipx...\n'
-    pipx install --force --include-deps .
+    bash ./instalar.sh
 }
 
 # Anima uma linha do terminal enquanto a atualização está em andamento.

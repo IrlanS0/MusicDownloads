@@ -4,6 +4,10 @@ O MusicDownloads baixa o áudio de vídeos do YouTube e organiza as faixas por �
 
 **[Site do MusicDownloads](https://irlans0.github.io/MusicDownloads/)** · **[Instalar no Ubuntu](docs/instalacao.md)** · **[Baixar a primeira faixa](docs/uso.md#primeiro-download)** · **[Consultar os comandos](docs/comandos.md)**
 
+## Instalar e atualizar
+
+Com os pré-requisitos do Ubuntu instalados, execute `bash instalar.sh` na raiz do clone. Depois, use `musics update` de qualquer pasta. [Pré-requisitos e instalação](docs/instalacao.md)
+
 ## Do link à pasta de músicas
 
 Imagine que você quer guardar duas gravações da sua banda. Informe o álbum uma vez, cole o link de cada vídeo e pressione Enter em uma linha vazia para começar. O MusicDownloads numera as faixas na ordem dos links. Se uma delas falhar, você pode retomá-la depois na posição reservada. [Passo a passo para vários links](docs/uso.md#vários-links-no-mesmo-álbum)

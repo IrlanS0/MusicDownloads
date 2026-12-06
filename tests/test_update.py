@@ -20,7 +20,6 @@ class CloneDiscoveryTests(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
         self.enterContext(chdir(self.home))
-        self.enterContext(patch("pathlib.Path.home", return_value=self.home))
         self.package = self.enterContext(patch("importlib.metadata.distribution")).return_value
         self.package.read_text.return_value = None
 
@@ -32,33 +31,32 @@ class CloneDiscoveryTests(unittest.TestCase):
         script.touch()
         return script
 
-    def test_finds_renamed_clone_on_another_disk_after_move(self):
+    def test_moved_clone_prompts_for_reinstall(self):
         original = self.home / "original"
         self.clone(original)
         self.package.read_text.return_value = json.dumps({"url": original.as_uri()})
         moved = self.root / "disco externo" / "músicas"
         moved.parent.mkdir()
         original.rename(moved)
-        self.clone(self.home / "outro")
-        (self.home / "outro" / "pyproject.toml").write_text('[project]\nname = "outro"\n')
-        self.assertEqual(find_update_script(self.root), moved / "atualizar.sh")
+        with self.assertRaisesRegex(FileNotFoundError, "bash instalar.sh"):
+            find_update_script()
+        with chdir(moved):
+            self.assertEqual(find_update_script(), moved / "atualizar.sh")
 
-    def test_install_path_and_current_clone_resolve_ambiguity(self):
+    def test_current_clone_takes_priority_over_installed_clone(self):
         first = self.clone(self.home / "clone A")
         second = self.clone(self.home / "clone B")
-        with self.assertRaisesRegex(ValueError, "Vários clones"):
-            find_update_script(self.root)
         self.package.read_text.return_value = json.dumps({"url": first.parent.as_uri()})
-        self.assertEqual(find_update_script(self.root), first)
+        self.assertEqual(find_update_script(), first)
         nested = second.parent / "subpasta"
         nested.mkdir()
         with chdir(nested):
-            self.assertEqual(find_update_script(self.root), second)
+            self.assertEqual(find_update_script(), second)
 
     def test_lone_script_is_ignored(self):
         (self.home / "atualizar.sh").touch()
         with self.assertRaisesRegex(FileNotFoundError, "Clone do MusicDownloads"):
-            find_update_script(self.root)
+            find_update_script()
 
 
 class UpdateCommandTests(unittest.TestCase):
@@ -91,6 +89,7 @@ class UpdateScriptTests(unittest.TestCase):
         self.script = self.clone / "atualizar.sh"
         shutil.copyfile(Path(__file__).resolve().parents[1] / "atualizar.sh", self.script)
 
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "instalar.sh", self.clone / "instalar.sh")
         subprocess.run(["git", "init", "--quiet", str(self.clone)], check=True)
         (self.clone / "pyproject.toml").write_text('[project]\nname = "remessa-musicas"\n')
 
@@ -152,8 +151,7 @@ class UpdateScriptTests(unittest.TestCase):
         with (
             patch.dict(os.environ, env, clear=True),
             chdir(self.directory),
-            patch("pathlib.Path.home", return_value=self.directory),
-            patch("remessa_musicas.processing.update._installed_clone", return_value=None),
+            patch("remessa_musicas.processing.update._installed_clone", return_value=self.clone),
             patch("sys.stdout", stdout),
             patch("sys.stderr", stderr),
             patch.object(stderr, "isatty", return_value=True),
