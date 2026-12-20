@@ -87,6 +87,30 @@ Digite o nome do álbum, como `2 é Demais`. Use `Artista - Álbum` para refinar
 
 Depois da lista, escolha `1` para baixar as faixas disponíveis, `2` para salvar os links em um CSV na pasta atual ou `0` para sair. Enter também encerra o menu. O CSV mantém a ordem das faixas e pode ser usado depois com `musics add -f`.
 
+## Buscar e baixar mixes e playlists
+
+```bash
+musics find mix
+musics find mix "Forró pé de serra" --limit 10
+```
+
+Sem argumentos, o comando pede um nome ou link. Na busca por nome, escolha entre até 15 playlists públicas do YouTube. Digite o número da lista, pressione Enter para abrir a primeira ou digite `0` para sair.
+
+Para abrir um Mix específico, copie o link completo do YouTube ou YouTube Music com o parâmetro `list=`. Cole no terminal quando o programa pedir ou passe o link entre aspas no comando. Substitua os identificadores abaixo pelos do seu link.
+
+```bash
+musics find mix "https://www.youtube.com/watch?v=ID_DO_VIDEO&list=RDID_DO_VIDEO" --limit 15
+musics find mix "https://www.youtube.com/playlist?list=ID_DA_PLAYLIST" -de ./audio
+```
+
+Mixes automáticos (`list=RD…`) podem mudar a cada consulta. Por padrão, o programa lê as primeiras 25 posições desses mixes e a lista inteira nas demais playlists. Use `--limit N` com um inteiro positivo para escolher quantas posições consultar. Vídeos repetidos, privados, removidos ou identificados como transmissões ao vivo ou agendadas podem reduzir o número de faixas exibidas.
+
+Confira os títulos e links antes de escolher uma opção.
+
+- **1** baixa um MP3 por faixa na pasta com o nome da lista, na ordem exibida. Para retomar pendências, use `musics -r -f`.
+- **2** salva a seleção em `<nome>_mix.csv` na pasta atual. Use `musics add -f "arquivo_mix.csv"` com o nome gerado para baixar essa mesma seleção depois, mesmo que o Mix mude.
+- **0** ou **Enter** encerra sem baixar nem exportar.
+
 ## Remover músicas
 
 ```bash

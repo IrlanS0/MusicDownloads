@@ -13,6 +13,8 @@ musics -r -f outra/retomada.json # retoma uma fila indicada
 musics -r -f lista.csv          # retoma uma lista CSV (também aceita TXT)
 ```
 
+Se um download de `musics find mix` falhar, use `musics -r -f` para retomar a fila inteira, incluindo as faixas pendentes do mix. A fila guarda os links individuais da seleção original, mesmo que o YouTube mude as recomendações.
+
 Use `-y` para dispensar a confirmação ou `-de PASTA` para escolher outro destino. Se não houver pendências, o programa informa isso e encerra sem baixar. O programa gerencia esse arquivo JSON e guarda os logs de sessão em pastas separadas.
 
 O programa pula páginas de busca e outros links que não apontam diretamente para um vídeo do YouTube. A consulta de metadados tem um limite de 45 segundos e o download tem um limite de 5 minutos por tentativa. Ao atingir esse prazo, a faixa vai para a fila de retomada e o programa continua com as demais.

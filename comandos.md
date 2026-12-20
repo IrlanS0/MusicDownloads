@@ -13,6 +13,7 @@ Use `musics` ou `music` no terminal. Os dois nomes abrem o mesmo programa. Para 
 | Baixar uma lista | `musics add -f lista.csv` | Importa CSV ou TXT. |
 | Buscar pelo título | `musics find` | Pede o nome da faixa e oferece o download. |
 | Buscar faixas de um álbum | `musics find album` | Lista as faixas e oferece baixá-las ou salvar os links em CSV. |
+| Consultar um mix ou playlist | `musics find mix [NOME_OU_LINK]` | Busca pelo nome ou abre um link com `list=`. Permite baixar um MP3 por faixa ou exportar a seleção em CSV. |
 | Buscar uma lista e escolher versões | `musics find -f lista.txt --review` | Permite comparar as versões no navegador e salva as escolhas em `lista_find.csv`. |
 | Retomar a primeira pendência | `musics -r` | Usa a primeira faixa da fila. |
 | Retomar a fila inteira | `musics -r -f` | Retoma todas as pendências da fila padrão. |
@@ -33,6 +34,7 @@ Use `musics` ou `music` no terminal. Os dois nomes abrem o mesmo programa. Para 
 | `-de PASTA` | `--destination PASTA` | Define a pasta base para baixar, retomar ou remover. |
 | `-dl N` | `--downloads N` | Limita downloads simultâneos e buscas em `find`. Padrão 5. |
 | `-c N` | `--conversions N` | Limita conversões simultâneas. Padrão 2. |
+| | `--limit N` | Em `find mix`, consulta as primeiras N posições. Por padrão, consulta 25 em mixes automáticos e todas nas demais playlists. |
 | | `--review` | Em `find`, permite escolher a versão de cada faixa. |
 | | `--details` | Em `update`, exibe a saída do Git e do pipx em tempo real. |
 | | `--cache` | Em `rm`, limpa os arquivos da pasta de estado. Use essa opção sozinha ou com `-y` ou `-F`. |
@@ -49,6 +51,9 @@ musics add -f lista.csv -dl 3 -c 1
 
 # Buscar e revisar uma lista antes de baixar
 musics find -f lista.txt --review -dl 3
+
+# Escolher uma playlist e consultar as primeiras 10 posições
+musics find mix "Forró pé de serra" --limit 10
 
 # Retomar pendências usando outro destino
 musics -r -f -de ./audio

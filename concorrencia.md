@@ -22,6 +22,8 @@ Cada etapa tem seu próprio semáforo. Com `-dl 5 -c 2`, até cinco faixas podem
 
 Em cada execução, o padrão é **5 downloads ou buscas e 2 conversões em paralelo**. Para mudar os limites, informe `-dl N` e `-c N` no comando, inclusive ao retomar faixas pendentes. O programa aplica os limites sem perguntar e ignora valores antigos de concorrência na fila de retomada.
 
+Em `musics find mix "Forró" --limit 20 -dl 3 -c 1`, o programa consulta as primeiras 20 posições da playlist escolhida. Se você optar pelo download, ele baixa até três faixas ao mesmo tempo e converte uma por vez.
+
 Durante o processamento, a barra mostra `D` e `C`, com as tarefas ativas em cada etapa em relação ao limite escolhido. A porcentagem acompanha faixas encerradas, incluindo sucessos e falhas.
 
 No terminal interativo, os títulos das faixas aparecem em magenta e os links em ciano. As mensagens identificam sucessos em verde, avisos em amarelo e falhas em vermelho. Após o processamento, o resumo mostra os totais e indica onde consultar os logs e a fila de pendências. Saídas redirecionadas e `TERM=dumb` usam mensagens simples. `NO_COLOR=1` desativa as cores, e terminais sem Unicode recebem caracteres ASCII.
