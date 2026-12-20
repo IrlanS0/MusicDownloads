@@ -32,10 +32,16 @@
 
 ## Publicar o site
 
-Edite `docs/index.html` e `docs/site.css`. Depois de integrar a alteração à `main`, quem mantém o projeto pode publicar a pasta `docs` na raiz da branch `gh-pages`. Execute na raiz do clone, com a `main` atualizada.
+Edite o site em `docs/` na branch `main`. Depois de integrar as alterações, publique o conteúdo dessa pasta na raiz da `gh-pages`. Comece na `main` atualizada, sem alterações locais. A mesclagem preserva o histórico de edições feitas diretamente na `gh-pages`.
 
 ```bash
-git subtree push --prefix=docs origin gh-pages
+site=$(git subtree split --prefix=docs main) &&
+git fetch origin gh-pages &&
+git switch gh-pages &&
+git merge --ff-only origin/gh-pages &&
+git merge --no-edit "$site" &&
+git push origin gh-pages &&
+git switch main
 ```
 
 Quando o deploy terminar, confira o [site do MusicDownloads](https://irlans0.github.io/MusicDownloads/).

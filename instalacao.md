@@ -19,6 +19,8 @@ Para suporte completo ao YouTube, instale um runtime JavaScript compatível com 
 
 ## Instalar uma versão publicada
 
+Para usar `musics find mix`, siga as instruções de [instalação pelo clone](#clonar-e-instalar). O pacote publicado na versão 0.1.0 é anterior a esse comando.
+
 Para instalar uma versão específica, baixe o arquivo `.whl` na seção **Assets** da release. Abra um terminal na pasta onde salvou o arquivo. Para a versão 0.1.0, execute os comandos abaixo. [Baixar a versão mais recente](https://github.com/IrlanS0/MusicDownloads/releases/latest)
 
 ```bash
@@ -30,13 +32,12 @@ Para atualizar por esse método, baixe o novo wheel e execute `pipx install --fo
 
 ## Clonar e instalar
 
-Use o caminho abaixo para que `musics update` possa localizar o clone quando for chamado de outro diretório.
+No terminal, entre na pasta onde deseja guardar o projeto e execute os comandos abaixo.
 
 ```bash
-mkdir -p "$HOME/Programas"
-git clone https://github.com/IrlanS0/MusicDownloads.git "$HOME/Programas/MusicDownloads"
-cd "$HOME/Programas/MusicDownloads"
-pipx install --include-deps .
+git clone https://github.com/IrlanS0/MusicDownloads.git
+cd MusicDownloads
+bash instalar.sh
 yt-dlp --version
 musics -dg
 ```
@@ -45,12 +46,12 @@ Com as dependências disponíveis, siga para o [primeiro download](uso.md#primei
 
 ## yt-dlp
 
-O comando `pipx install --include-deps .` instala o projeto e sua dependência `yt-dlp[default]`. A opção `--include-deps` expõe o executável `yt-dlp` no terminal para que o MusicDownloads possa chamá-lo como processo externo.
+O instalador usa `pipx install --force --include-deps .` para instalar o projeto e sua dependência `yt-dlp[default]`. A opção `--include-deps` expõe o executável `yt-dlp` no terminal para que o MusicDownloads possa chamá-lo como processo externo.
 
 Se você já instalou o projeto com `pipx install .` e o diagnóstico informa que `yt-dlp` está ausente, execute novamente na raiz do projeto.
 
 ```bash
-pipx install --force --include-deps .
+bash instalar.sh
 yt-dlp --version
 musics -dg
 ```
@@ -78,7 +79,7 @@ O extra `[default]` instala as dependências Python recomendadas pelo yt-dlp, in
 
 ## Atualizar pelo GitHub
 
-Se você instalou com `--include-deps` e manteve o clone em `~/Programas/MusicDownloads`, atualize de qualquer diretório com o comando abaixo.
+Se você instalou com `--include-deps` e manteve o clone no computador, atualize de qualquer diretório com o comando abaixo.
 
 ```bash
 musics update
@@ -86,12 +87,14 @@ musics update
 
 Em um terminal interativo, o comando usa a mesma barra roxa de progresso dos downloads. Ela chega a 50% quando o Git termina e a 100% quando o pipx conclui a instalação. Para acompanhar a saída do Git e do pipx em tempo real, use `musics update --details`.
 
-Se a versão instalada ainda não reconhece `musics update`, execute o script diretamente.
+Ao instalar pelo script, o pip registra o caminho do clone nos metadados do pacote. De qualquer outra pasta, `musics update` usa esse caminho diretamente. Dentro de um clone do projeto, o comando atualiza aquele clone. Se mover ou renomear a pasta, execute `bash instalar.sh` nela uma vez para registrar o novo caminho.
+
+Para atualizar uma instalação antiga que ainda exige o caminho fixo, entre na raiz do clone e execute o script diretamente.
 
 ```bash
-bash ~/Programas/MusicDownloads/atualizar.sh
+bash atualizar.sh
 ```
 
 O comando chama `atualizar.sh`, que executa `git pull --ff-only` na branch configurada no clone e reinstala o aplicativo e suas dependências com pipx. Rode sem `sudo`. Se houver alterações locais em arquivos versionados ou se as branches tiverem divergido, a atualização para antes da instalação. Se a instalação falhar, execute o comando novamente para tentar reinstalar o checkout já atualizado.
 
-Se o clone estiver em outro caminho, execute `bash atualizar.sh` na raiz dele. Use `bash atualizar.sh --details` para acompanhar a saída completa.
+Use `bash atualizar.sh --details` para acompanhar a saída completa.

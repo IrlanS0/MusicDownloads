@@ -8,6 +8,7 @@ Se é a sua primeira vez, comece pela [instalação no Ubuntu](instalacao.md) e 
 | --- | --- |
 | Instalar, verificar as dependências ou atualizar | [Instalação e atualização](instalacao.md) |
 | Consultar um comando ou descobrir o que uma flag faz | [Referência de comandos e flags](comandos.md) |
+| Buscar uma playlist ou baixar um Mix do YouTube | [Mixes e playlists](uso.md#buscar-e-baixar-mixes-e-playlists) |
 | Baixar vários links, importar uma lista, buscar versões ou remover músicas | [Guia de uso](uso.md) |
 | Continuar após uma falha ou limpar a fila e os logs | [Retomada e logs](retomada.md) |
 | Ajustar o número de buscas, downloads e conversões em paralelo | [Concorrência na prática](concorrencia.md) |
