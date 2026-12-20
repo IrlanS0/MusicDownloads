@@ -40,8 +40,9 @@ def show_batch_result(completed, failed, report, session, retry_file=None):
 
 
 # Mostra a playlist e as faixas na ordem em que aparecerão no álbum.
-def show_album(title, url, tracks):
-    print_message("Álbum encontrado: ", title, role="heading", section=True)
+def show_playlist(title, url, tracks, kind):
+    label = "Mix" if kind == "mix" else "Álbum"
+    print_message(f"{label} encontrado: ", title, role="heading", section=True)
     print_message(url)
     for number, (name, link) in enumerate(tracks, 1):
         print_message(f"{number}. ", song(name), " — ", link, section=(number == 1))

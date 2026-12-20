@@ -19,6 +19,8 @@ Para suporte completo ao YouTube, instale um runtime JavaScript compatível com 
 
 ## Instalar uma versão publicada
 
+Para usar `musics find mix`, siga as instruções de [instalação pelo clone](#clonar-e-instalar). O pacote publicado na versão 0.1.0 é anterior a esse comando.
+
 Para instalar uma versão específica, baixe o arquivo `.whl` na seção **Assets** da release. Abra um terminal na pasta onde salvou o arquivo. Para a versão 0.1.0, execute os comandos abaixo. [Baixar a versão mais recente](https://github.com/IrlanS0/MusicDownloads/releases/latest)
 
 ```bash

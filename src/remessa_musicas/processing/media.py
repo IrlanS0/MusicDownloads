@@ -133,8 +133,8 @@ async def process(command: list[str], log: Path, *, stdout=None):
         raise RuntimeError(f"{tool} terminou com código {code}; consulte {log}")
 
 
-# Lê os metadados de uma busca ou playlist do YouTube.
-async def read_youtube_entries(target, log, *, limit=None):
+# Preserva os metadados da lista para consultas feitas diretamente por link.
+async def read_youtube_playlist(target, log, *, limit=None):
     command = ["yt-dlp", "--ignore-config", "--flat-playlist", "--dump-single-json", "--skip-download"]
     if limit is not None:
         command.extend(["--playlist-end", str(limit)])
@@ -144,7 +144,12 @@ async def read_youtube_entries(target, log, *, limit=None):
         payload = json.load(output)
     if not isinstance(payload, dict) or not isinstance(payload.get("entries"), list):
         raise ValueError("formato inesperado na resposta do yt-dlp")
-    return payload["entries"]
+    return payload
+
+
+async def read_youtube_entries(target, log, *, limit=None):
+    playlist = await read_youtube_playlist(target, log, limit=limit)
+    return playlist["entries"]
 
 
 # Incorpora a miniatura como capa do MP3, mantendo o áudio se a imagem falhar.

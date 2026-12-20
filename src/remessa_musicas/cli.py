@@ -50,6 +50,7 @@ from .tracks.manifest import (
     video_identity,
 )
 from .tracks.metadata import track_names
+from .tracks.mix import DEFAULT_MIX_LIMIT, mix_from_query, read_mix, search_mixes
 from .tracks.removal import read_removal_list, removal_targets
 from .tracks.search import clean_search_name, read_search_tracks, search_songs, search_words, selected_video, write_search_results
 
@@ -312,7 +313,7 @@ class PortugueseParser(argparse.ArgumentParser):
     # Reconhece variações de hífen e maiúsculas e sugere flags próximas quando há erro.
     def _parse_optional(self, arg_string):
         normalized = arg_string.translate(str.maketrans({"–": "-", "—": "--", "−": "-"}))
-        if not normalized.startswith("-") or normalized in {"-", "--"}:
+        if not normalized.startswith("-") or normalized in {"-", "--"} or re.fullmatch(r"-\d+", normalized):
             return super()._parse_optional(arg_string)
         option, separator, value = normalized.partition("=")
         if option in self._option_string_actions:
@@ -365,7 +366,8 @@ class PortugueseParser(argparse.ArgumentParser):
 def build_parser():
     parser = PortugueseParser(prog="musics", add_help=False, allow_abbrev=False,
                               description="Baixa e organiza remessas de áudio.",
-                              epilog="Comandos: musics add, musics find, musics rm e musics update. Use -h após o comando para ver as opções.")
+                              epilog=("Comandos: musics add, musics find, musics find album, musics find mix, "
+                                      "musics rm e musics update. Use -h após o comando para ver as opções."))
     parser._optionals.title = "Opções"
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
     actions = parser.add_mutually_exclusive_group(required=True)
@@ -400,7 +402,8 @@ def build_add_parser(command="add"):
     confirmation.add_argument("-y", "--yes", action="store_true", help="confirma a operação sem perguntar")
     if command == "find":
         confirmation.add_argument("--review", action="store_true", help="permite conferir e escolher a versão de cada faixa")
-        parser.epilog = "Use musics find album para consultar as faixas de um álbum."
+        parser.epilog = ("Use musics find album para consultar um álbum ou musics find mix "
+                         "para buscar mixes e playlists por nome ou link.")
     if command == "add":
         source.add_argument("-re", "--repeat", action="store_true",
                             help="pede links em sequência e inicia o download ao receber uma linha vazia")
@@ -486,14 +489,21 @@ def review_search_results(rows):
             print_message(f"Digite um número entre 0 e {len(matches)}.", role="warning")
 
 
-# Configura as opções da busca por álbum.
-def build_album_parser():
+# Configura as opções comuns às buscas de playlists.
+def build_playlist_parser(kind):
+    description = ("Busca um mix ou playlist do YouTube e oferece baixar um MP3 por faixa ou salvar os links."
+                   if kind == "mix" else "Busca um álbum no YouTube e oferece baixar as faixas ou salvar os links.")
     parser = PortugueseParser(
-        prog="musics find album", add_help=False, allow_abbrev=False,
-        description="Busca um álbum no YouTube e oferece baixar as faixas ou salvar os links.",
+        prog=f"musics find {kind}", add_help=False, allow_abbrev=False, description=description,
     )
     parser._optionals.title = "Opções"
     parser.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
+    if kind == "mix":
+        parser._positionals.title = "Consulta"
+        parser.add_argument("query", nargs="?", metavar="NOME_OU_LINK",
+                            help="nome ou link com list= entre aspas; se omitido, pergunta no terminal")
+        parser.add_argument("--limit", type=int, metavar="N",
+                            help=f"consulta as primeiras N posições (padrão: {DEFAULT_MIX_LIMIT} nos mixes automáticos e todas nas demais playlists)")
     parser.add_argument("-de", "--destination", type=Path, metavar="PASTA",
                         help="substitui a pasta de músicas padrão")
     parser.add_argument("-dl", "--downloads", type=int, metavar="N", help="define downloads simultâneos")
@@ -520,12 +530,69 @@ def find_album(args):
         print_message(f"Nenhum álbum encontrado para {query!r}.", role="warning")
         return 1
 
-    title, url, tracks = album
-    messages.show_album(title, url, tracks)
+    return playlist_actions(args, album, log, "album")
+
+
+def choose_mix(mixes):
+    print_message("Mixes e playlists encontrados", role="heading", section=True)
+    for number, mix in enumerate(mixes, 1):
+        print_message(f"{number}. ", song_title(mix.title), f" — {mix.channel}" if mix.channel else "")
+        print_message("   ", mix.url, role="detail")
+    while True:
+        try:
+            answer = prompt_input("Qual lista? [Enter = 1, 0 = sair]: ").strip()
+        except EOFError:
+            return None
+        if answer == "0":
+            return None
+        try:
+            choice = int(answer or "1")
+        except ValueError:
+            choice = -1
+        if 1 <= choice <= len(mixes):
+            return mixes[choice - 1]
+        print_message(f"Digite um número entre 0 e {len(mixes)}.", role="warning")
+
+
+def find_mix(args):
+    if args.limit is not None and args.limit < 1:
+        raise ValueError("--limit deve ser um inteiro maior ou igual a 1")
+    query = (args.query if args.query is not None else prompt_input("Nome ou link do mix ou playlist: ")).strip()
+    if not search_words(query):
+        raise ValueError("informe o nome ou link do mix")
+    mix = mix_from_query(query)
+    if not shutil.which("yt-dlp"):
+        raise ValueError(messages.MISSING_YT_DLP)
+    log = state_directory() / "find-mix" / "busca.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if not mix:
+            print_message(f"Buscando mixes e playlists no YouTube: {query}", role="heading", section=True, flush=True)
+            mixes = asyncio.run(search_mixes(query, log))
+            if not mixes:
+                print_message(f"Nenhum mix ou playlist encontrado para {query!r}.", role="warning")
+                return 1
+            mix = choose_mix(mixes)
+            if not mix:
+                return 0
+        limit = mix.track_limit(args.limit)
+        scope = f" (até {limit} posições)" if limit is not None else ""
+        print_message(f"Consultando faixas{scope}...", role="heading", section=True, flush=True)
+        playlist = asyncio.run(read_mix(mix, log, limit))
+    except RuntimeError as exc:
+        print_message(f"Falha na consulta do mix: {exc}", role="error", file=sys.stderr)
+        return 1
+    return playlist_actions(args, playlist, log, "mix")
+
+
+# Usa a lista exibida para baixar ou salvar sem consultar novamente o YouTube.
+def playlist_actions(args, playlist, log, kind):
+    title, url, tracks = playlist
+    messages.show_playlist(title, url, tracks, kind)
     if not tracks:
         print_message("Nenhuma faixa disponível nesta playlist.", role="warning")
         return 1
-    print_message("1. Baixar todas as faixas\n2. Salvar links em CSV\n0. Sair", section=True)
+    print_message("1. Baixar as faixas listadas\n2. Salvar links em CSV\n0. Sair", section=True)
     while True:
         try:
             choice = prompt_input("Escolha uma opção [Enter = sair]: ").strip()
@@ -539,7 +606,7 @@ def find_album(args):
 
     rows = album_rows(title, tracks)
     if choice == "2":
-        path = save_album_csv(Path.cwd(), rows)
+        path = save_album_csv(Path.cwd(), rows, kind=kind)
         print_message(f"Links salvos em: {path}", role="success", section=True)
         return 0
 
@@ -548,7 +615,7 @@ def find_album(args):
     manifest = manifest_from_rows(rows)
     manifest["_auto_names"] = True
     destination = args.destination.expanduser() if args.destination else music_directory()
-    logs = log.parent / f"album-{song_key(title, '', url)}"
+    logs = log.parent / f"{kind}-{song_key(title, '', url)}"
     messages.show_batch_summary(manifest, destination)
     choose_concurrency(manifest, args)
     return 0 if asyncio.run(execute_batch([(manifest, destination, logs)], offer_repair=True)) else 1
@@ -664,9 +731,9 @@ def remove_cache(args):
 
 # Analisa os argumentos antes de acessar o estado compartilhado.
 def run_state_command(command, argv):
-    if command == "find" and argv[:1] == ["album"]:
-        args = build_album_parser().parse_args(argv[1:])
-        operation = find_album
+    if command == "find" and argv and argv[0] in {"album", "mix"}:
+        args = build_playlist_parser(argv[0]).parse_args(argv[1:])
+        operation = find_mix if argv[0] == "mix" else find_album
     else:
         parser = build_add_parser(command)
         args = parser.parse_args(argv)

@@ -10,18 +10,36 @@ from .manifest import YOUTUBE_HOSTS
 from .search import SEARCH_LIMIT, clean_search_name, contains_phrase, search_words
 
 
-# Extrai o identificador de um link de playlist do YouTube.
-def youtube_playlist_id(url):
+# Aceita apenas um identificador de lista em links HTTPS do YouTube.
+def parse_playlist_link(url):
     if not isinstance(url, str):
         return None
     try:
         parsed = urlsplit(url)
     except ValueError:
         return None
-    if parsed.scheme != "https" or parsed.netloc not in YOUTUBE_HOSTS or parsed.path != "/playlist":
+    if parsed.scheme != "https" or parsed.netloc not in YOUTUBE_HOSTS:
         return None
-    playlist_id = parse_qs(parsed.query).get("list", [""])[0]
-    return playlist_id if re.fullmatch(r"[A-Za-z0-9_-]+", playlist_id) else None
+    params = parse_qs(parsed.query, keep_blank_values=True)
+    lists = params.get("list", [])
+    if len(lists) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]+", lists[0]):
+        return None
+    if parsed.netloc == "youtu.be":
+        video = parsed.path.removeprefix("/")
+    elif parsed.path == "/watch":
+        video = params.get("v", [""])[0]
+    elif parsed.path == "/playlist":
+        video = None
+    else:
+        return None
+    if video is not None and not re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
+        return None
+    return lists[0], video
+
+
+def youtube_playlist_id(url):
+    link = parse_playlist_link(url)
+    return link[0] if link and link[1] is None else None
 
 
 # Prioriza o artista informado, o título exato e as playlists de lançamento.
@@ -66,11 +84,15 @@ def playlist_tracks(entries):
     return tracks
 
 
+# Restringe a busca de álbuns e mixes a playlists públicas.
+async def search_playlists(query, log):
+    params = urlencode({"search_query": query, "sp": "EgIQAw=="})
+    return await media.read_youtube_entries(f"https://www.youtube.com/results?{params}", log, limit=SEARCH_LIMIT)
+
+
 # Localiza uma playlist de álbum e consulta as faixas na ordem publicada.
 async def search_album(query, log):
-    # O filtro de playlists permite encontrar álbuns nos resultados da busca.
-    params = urlencode({"search_query": query, "sp": "EgIQAw=="})
-    results = await media.read_youtube_entries(f"https://www.youtube.com/results?{params}", log, limit=SEARCH_LIMIT)
+    results = await search_playlists(query, log)
     selected = select_album_playlist(query, results)
     if selected is None:
         return None
@@ -98,11 +120,11 @@ def album_rows(title, tracks):
 
 
 # Salva os links em um CSV aceito pelo comando add, preservando arquivos existentes.
-def save_album_csv(directory, rows):
+def save_album_csv(directory, rows, *, kind="album"):
     album = rows[0][0]
     for number in count(1):
         suffix = f"-{number}" if number > 1 else ""
-        path = directory / f"{album}_album{suffix}.csv"
+        path = directory / f"{album}_{kind}{suffix}.csv"
         try:
             output = path.open("x", encoding="utf-8", newline="")
         except FileExistsError:

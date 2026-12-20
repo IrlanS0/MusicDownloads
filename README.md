@@ -20,7 +20,9 @@ Ensaio de sábado/
 └── 2 - Último acorde - Minha Banda.mp3
 ```
 
-Também dá para importar listas CSV ou TXT, procurar as faixas de um álbum e salvar os links encontrados para revisar depois. [Guia de uso](docs/uso.md)
+Com `musics find mix`, você pode buscar uma playlist pelo nome ou colar o link de um Mix do YouTube. Confira a seleção no terminal e baixe um MP3 por faixa ou salve os links em CSV. [Como baixar um mix](docs/uso.md#buscar-e-baixar-mixes-e-playlists)
+
+Também dá para importar listas CSV ou TXT e procurar as faixas de um álbum. [Guia de uso](docs/uso.md)
 
 Use o MusicDownloads para conteúdo próprio ou que você tenha autorização para baixar, respeitando os direitos do titular e os termos da plataforma.
 
